@@ -15,7 +15,15 @@ from inference import CLASSES, REJECT
 # ---
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
-CLASS_TO_ID = {name.lower(): idx for idx, name in enumerate(CLASSES)}
+CLASS_TO_ID = {cls_name: idx for idx, cls_name in enumerate(CLASSES)}
+
+# Map alternative / dataset-specific breed names to canonical CLASSES entries
+CLASS_ALIASES: dict[str, str] = {
+    "Shiba_Dog": "Shiba_Inu",
+    "Shiba": "Shiba_Inu",
+    "Sphinx": "Sphynx",
+    "British_Short_Hair": "British_Shorthair",
+}
 
 # ---
 
@@ -56,7 +64,29 @@ def parse_args() -> argparse.Namespace:
 
 # --- Helper Funcs ---
 
+def _compile_pattern(name: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?<![a-zA-Z]){re.escape(name).replace('_', r'[_\s-]*')}(?![a-zA-Z])",
+        re.IGNORECASE,
+    )
 
+
+# Build a regex for each canonical class and alias:
+# - Replaces '_' with '[_\s-]*' (matches '_', '-', spaces, or even joined words like 'GoldenRetriever')
+# - Uses (?<![a-zA-Z]) and (?![a-zA-Z]) as boundaries (better than \b because \b treats '_' as a word character!)
+CLASS_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (_compile_pattern(cls_name), cls_name) for cls_name in CLASSES
+] + [
+    (_compile_pattern(alias), canonical) for alias, canonical in CLASS_ALIASES.items()
+]
+
+
+def match_class(text: str) -> str | None:
+    """Returns the canonical class name if found in text, otherwise None."""
+    for pattern, cls_name in CLASS_PATTERNS:
+        if pattern.search(text):
+            return cls_name
+    return None
 
 
 # ---
@@ -69,23 +99,34 @@ def parse_args() -> argparse.Namespace:
 def load_records(data_dir: Path, format: str, labels_csv: Path | None = None) -> pd.DataFrame:
     records = []
 
+    # Val Offical
     if format == "csv":
         df_csv = pd.read_csv(labels_csv, dtype={"filename": str})
         for _, row in df_csv.iterrows():
             records.append({"path": data_dir / row["filename"], "raw_label": str(row["label"])})
 
+    # Tsinghua-Dogs, Standford Dogs, CatBreedsRefined, (Animals-10, ImageNet-Sketch)
     elif format == "folder":
-        # Expects structure: data_dir/<class_name>/image01.jpg
         for img_path in data_dir.rglob("*"):
             if img_path.suffix.lower() in IMAGE_EXTS:
-                records.append({"path": img_path, "raw_label": img_path.parent.name})
+                # Check parent folder name first (handles e.g. "n02099601-golden_retriever")
+                matched = match_class(img_path.parent.name)
+                records.append({
+                    "path": img_path,
+                    "raw_label": matched if matched else img_path.parent.name,
+                })
 
+    # Oxford IIIT-Peds, (MS COCO)
     elif format == "prefix":
-        # TODO: Adapt for filenames like "red_sedan_0012.jpg" -> "red_sedan"
-        for img_path in data_dir.iterdir():
+        for img_path in data_dir.rglob("*"):  # rglob handles nested subfolders too
             if img_path.suffix.lower() in IMAGE_EXTS:
-                raw_label = img_path.stem.rsplit("_", 1)[0]
-                records.append({"path": img_path, "raw_label": raw_label})
+                # Check filename stem (handles e.g. "British_Shorthair_123.jpg" or "british-shorthair-01.jpg")
+                matched = match_class(img_path.stem)
+                raw_label = matched if matched else img_path.stem.rsplit("_", 1)[0]
+                records.append({
+                    "path": img_path,
+                    "raw_label": raw_label,
+                })
 
     return pd.DataFrame(records)
 
@@ -102,13 +143,19 @@ def clean_label(raw: str) -> str:
     return cleaned.replace("-", "_").replace(" ", "_")
 
 def map_to_target_id(raw_label: str) -> int:
-    # Handle datasets that already use integer IDs (like val_official)
-    if raw_label.lstrip("-").isdigit():
-        return int(raw_label)
+    raw_str = str(raw_label).strip()
 
-    normalized = clean_label(raw_label)
-    return CLASS_TO_ID.get(normalized, -1)  # -1 if not in TARGET_CLASSES
+    # 1. Handle datasets that already use integer IDs (like val_official)
+    if raw_str.lstrip("-").isdigit():
+        val = int(raw_str)
+        return val if 0 <= val < len(CLASSES) else REJECT
 
+    # 2. Search for any of the 20 target classes (or aliases) anywhere in the string
+    matched = match_class(raw_str)
+    if matched is not None:
+        return CLASS_TO_ID[matched]
+
+    return REJECT
 
 
 
@@ -118,7 +165,58 @@ def map_to_target_id(raw_label: str) -> int:
 # Prints class counts, unmatched labels, and imbalance ratio
 
 
+def print_eda_summary(df: pd.DataFrame, top_n_unmatched: int = 15) -> None:
+    """Prints target class counts, imbalance ratio, and unmatched raw labels."""
+    total_samples = len(df)
+    valid_df = df[df["label"] != REJECT]
+    reject_df = df[df["label"] == REJECT]
 
+    print(f"\n{'='*55}")
+    print(f"DATASET SUMMARY | Total: {total_samples:,} | Matched: {len(valid_df):,} | Rejected: {len(reject_df):,}")
+    print(f"{'='*55}")
+
+    # 1. Count all 20 target classes (reindex ensures 0-count classes still appear!)
+    counts = (
+        valid_df["label"]
+        .value_counts()
+        .reindex(range(len(CLASSES)), fill_value=0)
+    )
+
+    print("\n--- Target Class Counts (0-19) ---")
+    for idx, count in counts.items():
+        pct = (count / total_samples * 100) if total_samples > 0 else 0.0
+        print(f"[{idx:02d}] {CLASSES[idx]:<20} : {count:>6,} ({pct:5.2f}%)")
+
+    # 2. Imbalance Ratio (Max / Min among present target classes)
+    print("\n--- Class Balance ---")
+    non_zero_counts = counts[counts > 0]
+    if len(non_zero_counts) > 1:
+        max_cls_id = non_zero_counts.idxmax()
+        min_cls_id = non_zero_counts.idxmin()
+        max_val = non_zero_counts.max()
+        min_val = non_zero_counts.min()
+        ratio = max_val / min_val
+
+        print(f"Most frequent  : {CLASSES[max_cls_id]} ({max_val:,})")
+        print(f"Least frequent : {CLASSES[min_cls_id]} ({min_val:,})")
+        print(f"Imbalance Ratio: {ratio:.2f}x")
+        
+        missing = counts[counts == 0].index.tolist()
+        if missing:
+            missing_names = [CLASSES[i] for i in missing]
+            print(f"Missing classes (0 samples): {', '.join(missing_names)}")
+    else:
+        print("Imbalance Ratio: N/A (fewer than 2 target classes present)")
+
+    # 3. Unmatched / Rejected Labels (requires 'raw_label' column before dropping)
+    if "raw_label" in df.columns and not reject_df.empty:
+        unmatched = reject_df["raw_label"].value_counts()
+        print(f"\n--- Top Unmatched Labels (mapped to REJECT / {len(unmatched)} unique) ---")
+        for raw_lbl, count in unmatched.head(top_n_unmatched).items():
+            print(f"  {raw_lbl:<35} : {count:>5,}")
+        if len(unmatched) > top_n_unmatched:
+            print(f"  ... and {len(unmatched) - top_n_unmatched} more unique labels.")
+    print(f"{'='*55}\n")
 
 
 # ---
@@ -161,7 +259,11 @@ def save_contact_sheet(paths: list[Path], labels: list[str], out_path: Path, col
 def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, out_dir: Path | None = None, check_images: bool | None = None) -> None:
     print(f"Scanning {data_dir} using format='{format}'...")
     df = load_records(data_dir, format, labels_csv)
-    print(df.head)
+    unique_map = {
+        lbl: map_to_target_id(lbl) for lbl in df["raw_label"].unique()
+    }
+    df["label"] = df["raw_label"].map(unique_map)
+    print_eda_summary(df)
     
     
 def main() -> None:

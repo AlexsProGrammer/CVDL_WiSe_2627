@@ -21,10 +21,23 @@ CLASS_TO_ID = {cls_name: idx for idx, cls_name in enumerate(CLASSES)}
 
 # Map alternative / dataset-specific breed names to canonical CLASSES entries
 CLASS_ALIASES: dict[str, str] = {
-    "Shiba_Dog": "Shiba_Inu",
-    "Shiba": "Shiba_Inu",
+    # Cat variants
     "Sphinx": "Sphynx",
+    "Canadian_Hairless": "Sphynx",
     "British_Short_Hair": "British_Shorthair",
+    "British_Blue": "British_Shorthair",
+    "Sacred_Birman": "Birman",
+    "MaineCoon": "Maine_Coon",
+
+    # Dog variants (Tsinghua / Stanford / Kaggle spellings & common typos)
+    "Shiba_Dog": "Shiba_Inu",        # Tsinghua Dogs exact folder name
+    "Shiba": "Shiba_Inu",
+    "Dalmation": "Dalmatian",        # Very common spelling typo in scraped datasets
+    "Dalmatiner": "Dalmatian",
+    "German_Shepherd_Dog": "German_Shepherd",
+    "Alsatian": "German_Shepherd",
+    "Samoyede": "Samoyed",
+    "Husky": "Siberian_Husky",       # Note: do NOT alias 'Eskimo_dog' (different breed)
 }
 
 # ---
@@ -138,11 +151,6 @@ def load_records(data_dir: Path, format: str, labels_csv: Path | None = None) ->
 
 # --- Stage 2: Label Normalizer & Target Mapper ---
 # Cleans strings -> matches against TARGET_CLASSES -> adds "mapped_id"
-
-def clean_label(raw: str) -> str:
-    # Strip optional ID prefixes like "n02099601-" and unify separators
-    cleaned = re.sub(r"^n\d+-", "", raw.strip().lower())
-    return cleaned.replace("-", "_").replace(" ", "_")
 
 def map_to_target_id(raw_label: str) -> int:
     raw_str = str(raw_label).strip()
@@ -280,15 +288,12 @@ def build_eda_contact_sheet(
     clean_df: pd.DataFrame, out_path: Path, samples_per_class: int = 2
 ):
     """Samples N images per present class (including REJECT) and saves a grid."""
-    sampled = (
-        clean_df.groupby("label", group_keys=False)
-        .apply(
-            lambda g: g.sample(
-                n=min(len(g), samples_per_class), random_state=42
-            )
-        )
-        .sort_values("label")
-    )
+    sampled = pd.concat(
+        [
+            group.sample(n=min(len(group), samples_per_class), random_state=42)
+            for _, group in clean_df.groupby("label")
+        ]
+    ).sort_values("label")
 
     paths = [Path(p) for p in sampled["path"]]
     labels = [
@@ -330,6 +335,10 @@ def save_contact_sheet(paths: list[Path], labels: list[str], out_path: Path, col
 def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, out_dir: Path | None = None, check_images: bool | None = False) -> None:
     print(f"Scanning {data_dir} using format='{format}'...")
     df = load_records(data_dir, format, labels_csv)
+    if df.empty:
+        print(f"[!] No supported images found in {data_dir}")
+        return
+
     unique_map = {
         lbl: map_to_target_id(lbl) for lbl in df["raw_label"].unique()
     }
@@ -339,9 +348,8 @@ def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, ou
     if check_images:
         clean_df = audit_images(df)
 
-        build_eda_contact_sheet(
-            clean_df, out_path=Path("eda_outputs/contact_sheet.jpg")
-        )
+        target_dir = out_dir or Path("eda_output")
+        build_eda_contact_sheet(clean_df, out_path=target_dir / "contact_sheet.jpg")
     
     
 def main() -> None:

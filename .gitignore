@@ -2,6 +2,7 @@
 data/*
 val_official/
 weights/
+eda_outputs/
 *.pth
 *.pt
 *.onnx

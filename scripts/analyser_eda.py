@@ -4,6 +4,8 @@
 import re
 import argparse
 from pathlib import Path
+from concurrent.futures import ProcessPoolExecutor
+
 import pandas as pd
 from PIL import Image, ImageDraw, ImageOps
 
@@ -226,14 +228,83 @@ def print_eda_summary(df: pd.DataFrame, top_n_unmatched: int = 15) -> None:
 # Only runs if --check-images is passed
 
 
+
 def inspect_single_image(path: Path) -> dict:
     try:
         with Image.open(path) as img:
             img = ImageOps.exif_transpose(img).convert("RGB")
             w, h = img.size
-            return {"ok": True, "width": w, "height": h}
+            if w <= 0 or h <= 0:
+                return {"ok": False, "error": "Zero dimension"}
+            return {"ok": True, "width": w, "height": h, "error": None}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "width": 0, "height": 0, "error": str(e)}
+
+
+def audit_images(df: pd.DataFrame, workers: int = 8) -> pd.DataFrame:
+    """Checks all images for corruption, prints summary, and returns clean DataFrame."""
+    paths = [Path(p) for p in df["path"]]
+
+    # Decode images in parallel across CPU cores
+    with ProcessPoolExecutor(max_workers=workers) as ex:
+        results = list(ex.map(inspect_single_image, paths, chunksize=64))
+
+    meta_df = pd.DataFrame(results)
+    df = pd.concat([df.reset_index(drop=True), meta_df], axis=1)
+
+    # Print corruption & resolution report
+    bad_df = df[~df["ok"]]
+    print(f"\n--- Image Integrity & Resolution Audit ---")
+    print(f"Valid images   : {df['ok'].sum():,}")
+    print(f"Corrupted/Bad  : {len(bad_df):,}")
+
+    if not bad_df.empty:
+        print("Corrupted files:")
+        for _, row in bad_df.head(20).iterrows():
+            print(f"  [!] {row['path']} -> {row['error']}")
+
+    clean_df = df[df["ok"]].copy()
+    if not clean_df.empty:
+        min_w, max_w = clean_df["width"].min(), clean_df["width"].max()
+        min_h, max_h = clean_df["height"].min(), clean_df["height"].max()
+        tiny = clean_df[(clean_df["width"] < 64) | (clean_df["height"] < 64)]
+        print(f"Width range    : {min_w}px - {max_w}px")
+        print(f"Height range   : {min_h}px - {max_h}px")
+        print(f"Tiny (<64px)   : {len(tiny):,}")
+
+    return clean_df.drop(columns=["ok", "error"])
+
+
+
+def build_eda_contact_sheet(
+    clean_df: pd.DataFrame, out_path: Path, samples_per_class: int = 2
+):
+    """Samples N images per present class (including REJECT) and saves a grid."""
+    sampled = (
+        clean_df.groupby("label", group_keys=False)
+        .apply(
+            lambda g: g.sample(
+                n=min(len(g), samples_per_class), random_state=42
+            )
+        )
+        .sort_values("label")
+    )
+
+    paths = [Path(p) for p in sampled["path"]]
+    labels = [
+        "REJECT" if lbl == REJECT else f"{lbl}:{CLASSES[lbl]}"
+        for lbl in sampled["label"]
+    ]
+
+    save_contact_sheet(
+        paths=paths,
+        labels=labels,
+        out_path=out_path,
+        cols=5,
+        thumb_size=160,
+    )
+    print(f"Saved contact sheet ({len(paths)} images) -> {out_path}")
+
 
 def save_contact_sheet(paths: list[Path], labels: list[str], out_path: Path, cols: int = 5, thumb_size: int = 128):
     rows = (len(paths) + cols - 1) // cols
@@ -250,13 +321,13 @@ def save_contact_sheet(paths: list[Path], labels: list[str], out_path: Path, col
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out_path)
-
+    
 
 # ---
 
 # --- Main ---
 
-def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, out_dir: Path | None = None, check_images: bool | None = None) -> None:
+def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, out_dir: Path | None = None, check_images: bool | None = False) -> None:
     print(f"Scanning {data_dir} using format='{format}'...")
     df = load_records(data_dir, format, labels_csv)
     unique_map = {
@@ -264,6 +335,13 @@ def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, ou
     }
     df["label"] = df["raw_label"].map(unique_map)
     print_eda_summary(df)
+    
+    if check_images:
+        clean_df = audit_images(df)
+
+        build_eda_contact_sheet(
+            clean_df, out_path=Path("eda_outputs/contact_sheet.jpg")
+        )
     
     
 def main() -> None:

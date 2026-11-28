@@ -327,12 +327,65 @@ def save_contact_sheet(paths: list[Path], labels: list[str], out_path: Path, col
     out_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out_path)
     
+    
+# ---
+
+# --- Unify files into similar structure as val_offical
+
+def _process_and_save_single(task: tuple[Path, Path, int]) -> tuple[str, int]:
+    """Opens, EXIF-rotates, converts to RGB, and saves a single standardized JPEG."""
+    src_path, dst_path, label = task
+    with Image.open(src_path) as img:
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        img.save(dst_path, format="JPEG", quality=95)
+    return dst_path.name, label
+
+
+def export_clean_dataset(
+    clean_df: pd.DataFrame,
+    out_dir: Path,
+    workers: int = 8,
+    include_reject: bool = True,
+) -> pd.DataFrame:
+    """
+    Saves all images in clean_df to out_dir as 000001.jpg, 000002.jpg, ...
+    and writes labels.csv inside out_dir.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    export_df = (
+        clean_df if include_reject else clean_df[clean_df["label"] != -1]
+    ).reset_index(drop=True)
+
+    # Dynamic zero-padding width (minimum 6 digits, e.g. 000001.jpg)
+    pad_width = max(6, len(str(len(export_df))))
+
+    tasks = []
+    for idx, row in export_df.iterrows():
+        new_filename = f"{idx + 1:0{pad_width}d}.jpg"
+        dst_path = out_dir / new_filename
+        tasks.append((Path(row["path"]), dst_path, int(row["label"])))
+
+    # Process and save images in parallel
+    with ProcessPoolExecutor(max_workers=workers) as ex:
+        records = list(ex.map(_process_and_save_single, tasks, chunksize=64))
+
+    # Save labels.csv inside the same output folder
+    labels_df = pd.DataFrame(records, columns=["filename", "label"])
+    csv_path = out_dir / "labels.csv"
+    labels_df.to_csv(csv_path, index=False)
+
+    print(f"Exported {len(labels_df):,} images to {out_dir}/")
+    print(f"Saved labels CSV -> {csv_path}")
+    return labels_df
+
 
 # ---
 
 # --- Main ---
 
-def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, out_dir: Path | None = None, check_images: bool | None = False) -> None:
+def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, out_dir: Path | None = None, check_images: bool | None = False, unify: bool | None = False) -> None:
     print(f"Scanning {data_dir} using format='{format}'...")
     df = load_records(data_dir, format, labels_csv)
     if df.empty:
@@ -345,12 +398,23 @@ def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, ou
     df["label"] = df["raw_label"].map(unique_map)
     print_eda_summary(df)
     
+    target_dir = out_dir or Path("eda_output")
+    clean_df = None
+    
     if check_images:
         clean_df = audit_images(df)
 
-        target_dir = out_dir or Path("eda_output")
         build_eda_contact_sheet(clean_df, out_path=target_dir / "contact_sheet.jpg")
     
+    if unify:
+        if clean_df.empty:
+            clean_df = audit_images(df)
+                        
+        export_clean_dataset(
+            clean_df=clean_df,
+            out_dir=target_dir / "processed",
+            include_reject=False,  # Set True if you want to keep -1 (REJECT) samples for OOD training
+        )
     
 def main() -> None:
     args = parse_args()
@@ -359,7 +423,8 @@ def main() -> None:
         format=args.format,
         labels_csv=args.labels_csv,
         out_dir=args.out_dir,
-        check_images=args.check_images
+        check_images=args.check_images,
+        unify=args.unify
     )
 
 

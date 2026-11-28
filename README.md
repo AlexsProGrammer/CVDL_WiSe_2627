@@ -93,6 +93,19 @@ https://cg.cs.tsinghua.edu.cn/ThuDogs/
 CatBreedsRefined-7k: 
 https://www.kaggle.com/datasets/doctrinek/catbreedsrefined-7k
 
+70 Dog Breeds-Image Data Set
+https://www.kaggle.com/datasets/gpiosenka/70-dog-breedsimage-data-set
+
+133 Dog breed image detection ViT
+https://www.kaggle.com/code/dima806/133-dog-breed-image-detection-vit
+
+Images.cv Dalmatian Image Classification Dataset
+https://images.cv/dataset/dalmatian-image-classification-dataset
+
+Images.cv German shepherd Image Classification Dataset
+https://images.cv/dataset/german-shepherd-image-classification-dataset
+
+
 MS COCO 2017: 
 https://cocodataset.org/#download
 
@@ -101,9 +114,3 @@ https://www.kaggle.com/datasets/alessiocorrado99/animals10
 
 ImageNet-Sketch: 
 https://github.com/HaohanWang/ImageNet-Sketch
-
-70 Dog Breeds-Image Data Set
-https://www.kaggle.com/datasets/gpiosenka/70-dog-breedsimage-data-set
-
-133 Dog breed image detection ViT
-https://www.kaggle.com/code/dima806/133-dog-breed-image-detection-vit

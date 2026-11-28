@@ -120,7 +120,7 @@ def load_records(data_dir: Path, format: str, labels_csv: Path | None = None) ->
         for _, row in df_csv.iterrows():
             records.append({"path": data_dir / row["filename"], "raw_label": str(row["label"])})
 
-    # Tsinghua-Dogs, Standford Dogs, CatBreedsRefined, (Animals-10, ImageNet-Sketch)
+    # Tsinghua-Dogs, Standford Dogs, CatBreedsRefined, Imagescv (Animals-10, ImageNet-Sketch)
     elif format == "folder":
         for img_path in data_dir.rglob("*"):
             if img_path.suffix.lower() in IMAGE_EXTS:
@@ -346,17 +346,25 @@ def export_clean_dataset(
     out_dir: Path,
     workers: int = 8,
     include_reject: bool = True,
+    only_rejected: bool = False,
 ) -> pd.DataFrame:
     """
-    Saves all images in clean_df to out_dir as 000001.jpg, 000002.jpg, ...
+    Saves images in clean_df to out_dir as 000001.jpg, 000002.jpg, ...
     and writes labels.csv inside out_dir.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    export_df = (
-        clean_df if include_reject else clean_df[clean_df["label"] != -1]
-    ).reset_index(drop=True)
+    if only_rejected:
+        export_df = clean_df[clean_df["label"] == -1].reset_index(drop=True)
+    elif not include_reject:
+        export_df = clean_df[clean_df["label"] != -1].reset_index(drop=True)
+    else:
+        export_df = clean_df.reset_index(drop=True)
+
+    if export_df.empty:
+        print(f"No images matched filter criteria. Nothing exported to {out_dir}/.")
+        return pd.DataFrame(columns=["filename", "label"])
 
     # Dynamic zero-padding width (minimum 6 digits, e.g. 000001.jpg)
     pad_width = max(6, len(str(len(export_df))))
@@ -379,6 +387,7 @@ def export_clean_dataset(
     print(f"Exported {len(labels_df):,} images to {out_dir}/")
     print(f"Saved labels CSV -> {csv_path}")
     return labels_df
+
 
 
 # ---
@@ -407,13 +416,14 @@ def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, ou
         build_eda_contact_sheet(clean_df, out_path=target_dir / "contact_sheet.jpg")
     
     if unify:
-        if clean_df.empty:
+        if clean_df is None:
             clean_df = audit_images(df)
                         
         export_clean_dataset(
             clean_df=clean_df,
             out_dir=target_dir / "processed",
             include_reject=False,  # Set True if you want to keep -1 (REJECT) samples for OOD training
+            only_rejected=True
         )
     
 def main() -> None:

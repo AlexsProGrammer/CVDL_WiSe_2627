@@ -396,25 +396,31 @@ def export_clean_dataset(
 
 def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, out_dir: Path | None = None, check_images: bool | None = False, unify: bool | None = False) -> None:
     print(f"Scanning {data_dir} using format='{format}'...")
+    # 1. Load Dataset
     df = load_records(data_dir, format, labels_csv)
     if df.empty:
         print(f"[!] No supported images found in {data_dir}")
         return
 
+    # 2. Map Ids to Pictures
     unique_map = {
         lbl: map_to_target_id(lbl) for lbl in df["raw_label"].unique()
     }
     df["label"] = df["raw_label"].map(unique_map)
+    
+    # 3. Print Summary
     print_eda_summary(df)
     
     target_dir = out_dir or Path("eda_output")
     clean_df = None
     
+    # 4. Optional check images for corruption
     if check_images:
         clean_df = audit_images(df)
 
         build_eda_contact_sheet(clean_df, out_path=target_dir / "contact_sheet.jpg")
     
+    # 5. Optional Export the images with a labels.csv
     if unify:
         if clean_df is None:
             clean_df = audit_images(df)

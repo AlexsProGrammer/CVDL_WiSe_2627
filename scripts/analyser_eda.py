@@ -158,9 +158,10 @@ def save_contact_sheet(paths: list[Path], labels: list[str], out_path: Path, col
 
 # --- Main ---
 
-def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None) -> None:
+def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, out_dir: Path | None = None, check_images: bool | None = None) -> None:
     print(f"Scanning {data_dir} using format='{format}'...")
-    # Your EDA logic goes here
+    df = load_records(data_dir, format, labels_csv)
+    print(df.head)
     
     
 def main() -> None:
@@ -169,6 +170,8 @@ def main() -> None:
         data_dir=args.data_dir,
         format=args.format,
         labels_csv=args.labels_csv,
+        out_dir=args.out_dir,
+        check_images=args.check_images
     )
 
 

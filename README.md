@@ -101,3 +101,9 @@ https://www.kaggle.com/datasets/alessiocorrado99/animals10
 
 ImageNet-Sketch: 
 https://github.com/HaohanWang/ImageNet-Sketch
+
+70 Dog Breeds-Image Data Set
+https://www.kaggle.com/datasets/gpiosenka/70-dog-breedsimage-data-set
+
+133 Dog breed image detection ViT
+https://www.kaggle.com/code/dima806/133-dog-breed-image-detection-vit

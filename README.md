@@ -77,3 +77,27 @@ cvdl_wise_2627/
 │       └── backbone.py        # Pretrained ResNet/ConvNeXt wrappers
 └── report/                    # Optional: unpacked LaTeX template for collaborative writing
 ```
+
+
+# Data Sources
+
+Oxford-IIIT Pet: 
+https://www.robots.ox.ac.uk/~vgg/data/pets/
+
+Stanford Dogs: 
+https://vision.stanford.edu/aditya86/ImageNetDogs/main.html
+
+Tsinghua Dogs: 
+https://cg.cs.tsinghua.edu.cn/ThuDogs/
+
+CatBreedsRefined-7k: 
+https://www.kaggle.com/datasets/doctrinek/catbreedsrefined-7k
+
+MS COCO 2017: 
+https://cocodataset.org/#download
+
+Animals-10: 
+https://www.kaggle.com/datasets/alessiocorrado99/animals10
+
+ImageNet-Sketch: 
+https://github.com/HaohanWang/ImageNet-Sketch

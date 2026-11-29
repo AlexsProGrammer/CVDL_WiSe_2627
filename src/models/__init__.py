@@ -1,0 +1,16 @@
+# Models
+#   common.py   -> shared settings (NUM_CLASSES, REJECT_INDEX, IMAGE_SIZE) + label mapping helpers
+#   mlp.py      -> MLP          (fully connected baseline, from scratch)
+#   lenet.py    -> LeNet5       (LeCun 1998, from scratch)
+#   alexnet.py  -> AlexNet      (Krizhevsky, Sutskever, Hinton 2012, original version, from scratch)
+#   resnet.py   -> resnet18, resnet34  (He 2015, from scratch)
+#   resnet_v2.py -> preact_resnet18, preact_resnet34  (He 2016, pre-activation "ResNet v2", from scratch)
+#   backbone.py -> pretrained models
+# See the docstring at the top of each file for usage.
+
+from .common import NUM_CLASSES, REJECT_INDEX, IMAGE_SIZE, to_training_labels, to_official_labels
+from .mlp import MLP
+from .lenet import LeNet5
+from .alexnet import AlexNet
+from .resnet import resnet18, resnet34
+from .resnet_v2 import preact_resnet18, preact_resnet34

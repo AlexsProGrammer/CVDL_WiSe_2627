@@ -1,6 +1,13 @@
 # Analyser EDA script
 # Plan convert each input format into the exact same table structure for later Stages
 
+# Diagram:
+#   1. Load Dataset - load the dataset from either named folders, prefix or a csv file
+#   2. Map Ids to Pictures - map the Classes from inference.py to the names extracted from the folder, prefix or csv file
+#   3. Print Summary - Print a summary of the amount of matched target classes and unmatched classes
+#   4. Optional check images for corruption - check the images if they can be opened
+#   5. Optional Export the images with a labels.csv - export the dataframe into the same structure as val_offical
+
 import re
 import argparse
 from pathlib import Path

@@ -3,7 +3,7 @@ Shared settings for all classifier models.
 
 Usage
 -----
-    from src.models.common import NUM_CLASSES, REJECT_INDEX, IMAGE_SIZE, to_official_labels
+    from src.models.common import NUM_CLASSES, REJECT_INDEX, IMAGE_SIZE, to_official_labels, get_device
 
 Label mapping
 -------------
@@ -17,6 +17,25 @@ NUM_CLASSES = 21                 # 20 breeds + 1 reject class
 REJECT_INDEX = NUM_CLASSES - 1   # index 20 = reject class (official label -1)
 IN_CHANNELS = 3                  # RGB images
 IMAGE_SIZE = 224                 # input size used by AlexNet and ResNet in their papers (has to match the data pipeline)
+
+
+def get_device():
+    """
+    Picks the fastest device available on this computer:
+        "cuda" -> NVIDIA GPU (CIP cluster, Windows/Linux PCs with NVIDIA cards)
+        "mps"  -> Apple GPU (Macs with M1/M2/M3/M4 chips)
+        "cpu"  -> everything else (slow, but always works)
+
+    Usage (in the training script):
+        device = get_device()
+        model = model.to(device)
+        images, labels = images.to(device), labels.to(device)
+    """
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
 
 
 def to_training_labels(official_labels):

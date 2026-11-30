@@ -1,5 +1,5 @@
 # Models
-#   common.py   -> shared settings (NUM_CLASSES, REJECT_INDEX, IMAGE_SIZE) + label mapping helpers
+#   common.py   -> shared settings (NUM_CLASSES, REJECT_INDEX, IMAGE_SIZE) + label mapping helpers + get_device()
 #   mlp.py      -> MLP          (fully connected baseline, from scratch)
 #   lenet.py    -> LeNet5       (LeCun 1998, from scratch)
 #   alexnet.py  -> AlexNet      (Krizhevsky, Sutskever, Hinton 2012, original version, from scratch)
@@ -8,7 +8,7 @@
 #   backbone.py -> pretrained models
 # See the docstring at the top of each file for usage.
 
-from .common import NUM_CLASSES, REJECT_INDEX, IMAGE_SIZE, to_training_labels, to_official_labels
+from .common import NUM_CLASSES, REJECT_INDEX, IMAGE_SIZE, to_training_labels, to_official_labels, get_device
 from .mlp import MLP
 from .lenet import LeNet5
 from .alexnet import AlexNet

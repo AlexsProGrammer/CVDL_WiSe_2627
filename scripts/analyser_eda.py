@@ -58,7 +58,7 @@ CLASS_ALIASES: dict[str, str] = {
 # --labels (optional): path to labels
 # --out-dir (optional): path for output
 # --check-images (optional): opens each img check for corruption, log resolution stats, render thumbnail grid
-# --unified_export (optional): maybe extra flag to unified_export the files into the same format as our offical_val dataset is
+# --unified-export (optional): maybe extra flag to unified_export the files into the same format as our offical_val dataset is
 # --only_reject (optoinal): only export the rejected for specific -1
 
 
@@ -73,8 +73,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--labels-csv", type=Path, default=None, help="Required if --format=csv")
     parser.add_argument("--out-dir", type=Path, default=Path("eda_output"))
     parser.add_argument("--check-images", action="store_true", help="Check imgs for corruption & build thumbnail grid")
-    parser.add_argument("--unified_export", action="store_true", help="unified_export it into the same folder / labels.csv structure as val_offical is")
-    parser.add_argument("--only_reject", action="store_true", help="only export rejected classes")
+    parser.add_argument("--unified-export", action="store_true", help="unified_export it into the same folder / labels.csv structure as val_offical is")
+    parser.add_argument("--only-reject", action="store_true", help="only export rejected classes")
 
     args = parser.parse_args()
 

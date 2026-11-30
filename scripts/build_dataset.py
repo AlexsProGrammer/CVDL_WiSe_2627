@@ -30,11 +30,19 @@ TARGET_REJECTS = 3 * TARGET_PER_BREED
 VAL_RATIO = 0.15
 SEED = 37
 
+PARALLEL_WORKERS = 8
+
 
 # --- CLI Flags ---
 
 # --data-dir (required): path to images
-# --out-dir (optional): path for output
+# --out-dir (optional): path for output of the large main dataset
+# --mini-dir (optional): path for the mini dataset
+# --pre-breed (optional): the amount of images per breed
+# --rejects (optional): the amount of images with -1
+# --val-ratio (optional): the ratio between training and validation images
+# --seed (optional): the seed
+# --workers (optional): the amount of parallel Threads
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Dataset Builder")
@@ -43,7 +51,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--data-dir", type=Path, required=True, help="Root folder of images")
 
     # Optional arguments
-    parser.add_argument("--out-dir", type=Path, default=Path("data/output"))
+    parser.add_argument("--out-dir", type=Path, default=Path("data/output/main"))
+    parser.add_argument("--mini-dir", type=Path, default=Path("data/output/mini"))
+    parser.add_argument("--per-breed", type=int, default=TARGET_PER_BREED)
+    parser.add_argument("--rejects", type=int, default=TARGET_REJECTS)
+    parser.add_argument("--val-ratio", type=float, default=VAL_RATIO)
+    parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--workers", type=int, default=PARALLEL_WORKERS)
 
     args = parser.parse_args()
 
@@ -124,12 +138,11 @@ def sample_hierarchical_quotas(
         class_pool = clean_df[clean_df["label"] == class_id]
         remaining = quota
 
-        for priority_tier, tier_df in class_pool.groupby("priority", sort=True):
+        for (priority_tier, _source), tier_df in class_pool.groupby(["priority", "source"], sort=True):
             if remaining <= 0:
                 break
 
-            # Shuffle within the tier for unbiased sampling
-            tier_df = tier_df.sample(frac=1.0, random_state=seed + priority_tier)
+            tier_df = tier_df.sample(frac=1.0, random_state=seed + int(priority_tier))
             tier_cap = math.ceil(quota * float(tier_df["max_share"].iloc[0]))
             take_n = min(len(tier_df), remaining, tier_cap)
 
@@ -216,20 +229,51 @@ def export_mini_subset(
 
     mini_train[["filename", "label"]].to_csv(mini_dir / "train.csv", index=False)
     mini_val[["filename", "label"]].to_csv(mini_dir / "val_internal.csv", index=False)
+    mini_all = pd.concat([mini_train, mini_val], ignore_index=True)
+    mini_all[["filename", "label"]].to_csv(mini_dir / "labels.csv", index=False)
 
 
 # ---
 
 # --- Main ---
 
-def run_builder(data_dir: Path, out_dir: Path | None = None):
-    pass
+def run_builder(
+    data_dir: Path,
+    out_dir: Path = Path("data/output/main"),
+    mini_dir: Path = Path("data/output/mini"),
+    per_breed: int = TARGET_PER_BREED,
+    rejects: int = TARGET_REJECTS,
+    val_ratio: float = VAL_RATIO,
+    seed: int = SEED,
+    workers: int = PARALLEL_WORKERS,
+) -> None:
+    # 1. Load & Combine all Datasets
+    df = load_dataset_pool(data_dir)
+    
+    # 2. Priority-Aware Deduplication Check
+    clean_df = deduplicate_by_priority(df, workers)
+    
+    # 3. Hierachical Quota Sampling
+    final_df = sample_hierarchical_quotas(clean_df, per_breed, rejects, seed)
+    
+    # 4. Train / Val Split
+    shuffled_df, train_df, val_df = split_and_number(final_df, val_ratio, seed)
+    
+    # 5. Shuffled Export & Packaging
+    export_dataset(shuffled_df, train_df, val_df, out_dir, workers)
+    export_mini_subset(train_df, val_df, out_dir / "images", mini_dir, seed)
 
 def main() -> None:
     args = parse_args()
     run_builder(
         data_dir=args.data_dir,
         out_dir=args.out_dir,
+        mini_dir=args.mini_dir,
+        per_breed=args.per_breed,
+        rejects=args.rejects,
+        val_ratio=args.val_ratio,
+        seed=args.seed,
+        workers=args.workers
     )
 
 

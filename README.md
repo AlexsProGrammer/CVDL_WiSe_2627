@@ -6,7 +6,7 @@ LMU Praktikum CV&DL Group Project
 
 | Tool | Desc | Notes |
 |---|---|---|
-| Nextcloud | FileShare | alles was nicht getracked werden muss bzw >10MB ist |
+| Nextcloud | FileShare (https://cloud.heimathosting.de/s/295dYT57yweZoFm)| alles was nicht getracked werden muss bzw >10MB ist |
 | GitHub | Codebase | |
 | Discord | Communication | Questions, Features, Graphics of Training, ... |
 | MLFlow | Weigths & Biases | Speicher/Management/Vergleich von Model durchläufen |

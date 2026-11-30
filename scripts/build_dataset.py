@@ -163,20 +163,24 @@ def sample_hierarchical_quotas(
 def split_and_number(
     selected_df: pd.DataFrame, val_ratio: float = 0.15, seed: int = 42
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    # Global shuffle so 00001.jpg..N.jpg aren't grouped by class
-    shuffled = selected_df.sample(frac=1.0, random_state=seed).reset_index(drop=True)
-    shuffled["filename"] = [f"{i:05d}.jpg" for i in range(1, len(shuffled) + 1)]
-
     train_df, val_df = train_test_split(
-        shuffled,
+        selected_df,
         test_size=val_ratio,
-        stratify=shuffled["label"],
+        stratify=selected_df["label"],
         random_state=seed,
     )
 
-    shuffled["split"] = "train"
-    shuffled.loc[val_df.index, "split"] = "val"
-    return shuffled, train_df.reset_index(drop=True), val_df.reset_index(drop=True)
+    # Shuffle each split independently and number 00001.jpg..N.jpg like val_official
+    train_df = train_df.sample(frac=1.0, random_state=seed).reset_index(drop=True)
+    train_df["filename"] = [f"{i:05d}.jpg" for i in range(1, len(train_df) + 1)]
+    train_df["split"] = "train"
+
+    val_df = val_df.sample(frac=1.0, random_state=seed + 1).reset_index(drop=True)
+    val_df["filename"] = [f"{i:05d}.jpg" for i in range(1, len(val_df) + 1)]
+    val_df["split"] = "val"
+
+    full_df = pd.concat([train_df, val_df], ignore_index=True)
+    return full_df, train_df, val_df
 
 
 # ---
@@ -189,6 +193,19 @@ def _export_one_image(task: tuple[Path, Path]) -> None:
         rgb = ImageOps.exif_transpose(img).convert("RGB")
         rgb.save(dst_path, format="JPEG", quality=95)
 
+
+def _export_split_folder(
+    split_df: pd.DataFrame, split_dir: Path, workers: int = 8, desc: str = "Exporting"
+) -> None:
+    split_dir.mkdir(parents=True, exist_ok=True)
+
+    tasks = [(row.src_path, split_dir / row.filename) for row in split_df.itertuples(index=False)]
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        list(tqdm(executor.map(_export_one_image, tasks), total=len(tasks), desc=desc))
+
+    split_df[["filename", "label"]].to_csv(split_dir / "labels.csv", index=False)
+
+
 def export_dataset(
     full_df: pd.DataFrame,
     train_df: pd.DataFrame,
@@ -196,41 +213,38 @@ def export_dataset(
     out_dir: Path,
     workers: int = 8,
 ) -> None:
-    img_dir = out_dir / "images"
-    img_dir.mkdir(parents=True, exist_ok=True)
+    _export_split_folder(train_df, out_dir / "train", workers=workers, desc="Exporting train")
+    _export_split_folder(val_df, out_dir / "val", workers=workers, desc="Exporting val")
 
-    tasks = [(row.src_path, img_dir / row.filename) for row in full_df.itertuples(index=False)]
-    with ThreadPoolExecutor(max_workers=workers) as executor:
-        list(tqdm(executor.map(_export_one_image, tasks), total=len(tasks), desc="Exporting"))
-
-    # Standard CSVs matching inference.py format
-    full_df[["filename", "label"]].to_csv(out_dir / "labels.csv", index=False)
-    train_df[["filename", "label"]].to_csv(out_dir / "train.csv", index=False)
-    val_df[["filename", "label"]].to_csv(out_dir / "val_internal.csv", index=False)
-    full_df[["filename", "label", "source", "priority", "split", "img_hash"]].to_csv(
+    full_df[["split", "filename", "label", "source", "priority", "img_hash"]].to_csv(
         out_dir / "metadata.csv", index=False
     )
 
-def export_mini_subset(
-    train_df: pd.DataFrame, val_df: pd.DataFrame, full_img_dir: Path, mini_dir: Path, seed: int = 42
+
+def _export_mini_split(
+    split_df: pd.DataFrame, src_split_dir: Path, dst_split_dir: Path, n_per_class: int, seed: int
 ) -> None:
-    mini_img_dir = mini_dir / "images"
-    mini_img_dir.mkdir(parents=True, exist_ok=True)
+    dst_split_dir.mkdir(parents=True, exist_ok=True)
 
-    mini_train = pd.concat(
-        [g.sample(n=min(len(g), 10), random_state=seed) for _, g in train_df.groupby("label")]
+    sampled = pd.concat(
+        [g.sample(n=min(len(g), n_per_class), random_state=seed) for _, g in split_df.groupby("label")]
     )
-    mini_val = pd.concat(
-        [g.sample(n=min(len(g), 3), random_state=seed) for _, g in val_df.groupby("label")]
-    )
+    sampled = sampled.sample(frac=1.0, random_state=seed).reset_index(drop=True)
 
-    for fname in pd.concat([mini_train["filename"], mini_val["filename"]]):
-        shutil.copy2(full_img_dir / fname, mini_img_dir / fname)
+    records = []
+    for idx, row in enumerate(sampled.itertuples(index=False), start=1):
+        new_name = f"{idx:05d}.jpg"
+        shutil.copy2(src_split_dir / row.filename, dst_split_dir / new_name)
+        records.append({"filename": new_name, "label": int(row.label)})
 
-    mini_train[["filename", "label"]].to_csv(mini_dir / "train.csv", index=False)
-    mini_val[["filename", "label"]].to_csv(mini_dir / "val_internal.csv", index=False)
-    mini_all = pd.concat([mini_train, mini_val], ignore_index=True)
-    mini_all[["filename", "label"]].to_csv(mini_dir / "labels.csv", index=False)
+    pd.DataFrame(records).to_csv(dst_split_dir / "labels.csv", index=False)
+
+
+def export_mini_subset(
+    train_df: pd.DataFrame, val_df: pd.DataFrame, main_dir: Path, mini_dir: Path, seed: int = 42
+) -> None:
+    _export_mini_split(train_df, main_dir / "train", mini_dir / "train", n_per_class=10, seed=seed)
+    _export_mini_split(val_df, main_dir / "val", mini_dir / "val", n_per_class=3, seed=seed)
 
 
 # ---
@@ -249,19 +263,21 @@ def run_builder(
 ) -> None:
     # 1. Load & Combine all Datasets
     df = load_dataset_pool(data_dir)
-    
+
     # 2. Priority-Aware Deduplication Check
     clean_df = deduplicate_by_priority(df, workers)
-    
-    # 3. Hierachical Quota Sampling
+
+    # 3. Hierarchical Quota Sampling
     final_df = sample_hierarchical_quotas(clean_df, per_breed, rejects, seed)
-    
+
     # 4. Train / Val Split
-    shuffled_df, train_df, val_df = split_and_number(final_df, val_ratio, seed)
-    
+    full_df, train_df, val_df = split_and_number(final_df, val_ratio, seed)
+
     # 5. Shuffled Export & Packaging
-    export_dataset(shuffled_df, train_df, val_df, out_dir, workers)
-    export_mini_subset(train_df, val_df, out_dir / "images", mini_dir, seed)
+    export_dataset(full_df, train_df, val_df, out_dir, workers)
+    export_mini_subset(train_df, val_df, out_dir, mini_dir, seed)
+    
+
 
 def main() -> None:
     args = parse_args()

@@ -56,3 +56,9 @@ priority,folder_name,max_share
 3,dog_breeds_70,1.0
 ...
 ```
+
+#### Analyse Metadata
+
+```
+python -m scripts.analyser_metadata --metadata-csv data/output/main/metadata.csv
+```

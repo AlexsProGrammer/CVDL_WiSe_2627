@@ -12,7 +12,6 @@ eda_output/
 
 # Temp scirpts
 scripts/analyser_unified.py
-scripts/analyser_metadata.py
 
 
 # ---

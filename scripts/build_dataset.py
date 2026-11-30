@@ -2,7 +2,11 @@
 # Raw downloads -> dataset_v1 + dataset_mini
 
 # Diagram:
-#   
+#   1. Load & Combine all Datasets - loads the export_unified datasets from analyser_eda
+#   2. Priority-Aware Deduplication Check - useses the hirachy.csv priority which datasets to use first
+#   3. Hierarchical Quota Sampling - uses the hirachy.csv max_chare for the amount of what dataset to use to fill avilable TARGET_* amount
+#   4. Train / Val Split - Split in Train and internal Validation set
+#   5. Shuffled Export & Packaging - Exports the main and mini dataset into data/output/ folder
 
 # ---
 

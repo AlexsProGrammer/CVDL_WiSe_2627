@@ -8,6 +8,8 @@
 #   4. Optional check images for corruption - check the images if they can be opened
 #   5. Optional Export the images with a labels.csv - export the dataframe into the same structure as val_offical
 
+# ---
+
 import re
 import argparse
 from pathlib import Path
@@ -51,7 +53,7 @@ CLASS_ALIASES: dict[str, str] = {
 
 # --- CLI Flags ---
 
-# -- data-dir (required): path to images
+# --data-dir (required): path to images
 # --format(required): csv, folder, prefix
 # --labels (optional): path to labels
 # --out-dir (optional): path for output

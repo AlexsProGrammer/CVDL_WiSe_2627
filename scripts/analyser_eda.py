@@ -56,7 +56,8 @@ CLASS_ALIASES: dict[str, str] = {
 # --labels (optional): path to labels
 # --out-dir (optional): path for output
 # --check-images (optional): opens each img check for corruption, log resolution stats, render thumbnail grid
-# --unify (optional): maybe extra flag to unify the files into the same format as our offical_val dataset is
+# --unified_export (optional): maybe extra flag to unified_export the files into the same format as our offical_val dataset is
+# --only_reject (optoinal): only export the rejected for specific -1
 
 
 def parse_args() -> argparse.Namespace:
@@ -70,7 +71,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--labels-csv", type=Path, default=None, help="Required if --format=csv")
     parser.add_argument("--out-dir", type=Path, default=Path("eda_output"))
     parser.add_argument("--check-images", action="store_true", help="Check imgs for corruption & build thumbnail grid")
-    parser.add_argument("--unify", action="store_true", help="Unify it into the same folder / labels.csv structure as val_offical is")
+    parser.add_argument("--unified_export", action="store_true", help="unified_export it into the same folder / labels.csv structure as val_offical is")
+    parser.add_argument("--only_reject", action="store_true", help="only export rejected classes")
 
     args = parser.parse_args()
 
@@ -337,7 +339,7 @@ def save_contact_sheet(paths: list[Path], labels: list[str], out_path: Path, col
     
 # ---
 
-# --- Unify files into similar structure as val_offical
+# --- unified_export files into similar structure as val_offical
 
 def _process_and_save_single(task: tuple[Path, Path, int]) -> tuple[str, int]:
     """Opens, EXIF-rotates, converts to RGB, and saves a single standardized JPEG."""
@@ -401,7 +403,7 @@ def export_clean_dataset(
 
 # --- Main ---
 
-def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, out_dir: Path | None = None, check_images: bool | None = False, unify: bool | None = False) -> None:
+def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, out_dir: Path | None = None, check_images: bool | None = False, unified_export: bool | None = False, only_reject: bool | None = False) -> None:
     print(f"Scanning {data_dir} using format='{format}'...")
     # 1. Load Dataset
     df = load_records(data_dir, format, labels_csv)
@@ -428,15 +430,15 @@ def run_analysis(data_dir: Path, format: str, labels_csv: Path | None = None, ou
         build_eda_contact_sheet(clean_df, out_path=target_dir / "contact_sheet.jpg")
     
     # 5. Optional Export the images with a labels.csv
-    if unify:
+    if unified_export:
         if clean_df is None:
             clean_df = audit_images(df)
                         
         export_clean_dataset(
             clean_df=clean_df,
             out_dir=target_dir / "processed",
-            include_reject=False,  # Set True if you want to keep -1 (REJECT) samples for OOD training
-            only_rejected=True
+            include_reject=False or only_reject,  # Set True if you want to keep -1 (REJECT) samples for OOD training
+            only_rejected=only_reject
         )
     
 def main() -> None:
@@ -447,7 +449,8 @@ def main() -> None:
         labels_csv=args.labels_csv,
         out_dir=args.out_dir,
         check_images=args.check_images,
-        unify=args.unify
+        unified_export=args.unified_export,
+        only_reject=args.only_reject
     )
 
 

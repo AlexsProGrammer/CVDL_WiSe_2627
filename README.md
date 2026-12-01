@@ -1,5 +1,5 @@
 # CVDL_WiSe_2627
-LMU Praktikum CV&DL Group Project
+LMU Praktikum CV&DL Group Project 
 
 
 # Tools

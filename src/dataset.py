@@ -1,16 +1,21 @@
 # Dataset + DataLoader
 
 
-#data pipeline
 # 1. load picture
-# 2. crop to size 224x224 pixels for models
+# 2. crop to size 224x224 pixels for models with antialiasing
 # -> 3 methods of cropping: 
 # --> resize directly go 224x224, but: strech/squash proportions matter
 # --> resize short side to 224, then crop in center, but: may cut of ears, tail
-# --> pad to square and tehn resize, but: pixel wasted on padding. 
-# anti aliasing
-# convert to torch tensors
+# this: --> pad to square and tehn resize, but: pixel wasted on padding. 
 
+# 3. create Dataset class
+# -> convert to Tensor
+# -> Normalize to [-1,1] for each colour channel
+# 4. create Data Loader with batch size 32
+
+
+
+#toDo: canlculate mean of pictures and fill padding with the mean
 
 #antialiasing with BICUBIC
 
@@ -24,7 +29,7 @@ from torchvision import transforms
 from torch.utils.data import Dataset, DataLoader
 from pathlib import Path
 
-from pic_preprocessing import crop_center, padding_resize, CROP_SIZE
+from pic_preprocessing import crop_center, padding_resize, CROP_SIZE, NORM_MEAN, NORM_STD
 
 
 #resize all images in validation dataset to 224x224
@@ -103,15 +108,19 @@ class AnimalDataset(torch.utils.data.Dataset):
                 - int: Class label as stored in labels.csv, in {-1, 0, ..., 19}
                   (-1 = no target breed).
         """
-
+        #get picture and label from .csv
         filename = self.labels_df.iloc[idx]['filename']
         label = self.labels_df.iloc[idx]['label']
 
-        path_to_pics = self.data_folder / filename
+        path_to_pic = self.data_folder / filename
 
-        resized_img = padding_resize(path_to_pics) #resize image to 224x224
+        resized_img = padding_resize(path_to_pic) #resize image to 224x224
         img_tensor = transforms.ToTensor() (resized_img) #transform to tensor
-        return img_tensor, label
+
+        #normalisation to -1,1 
+        norm_tensor = transforms.Normalize(mean=NORM_MEAN, std=NORM_STD)(img_tensor)
+
+        return norm_tensor, label
     
     def __len__(self):
         """Return the number of images in the dataset (= rows in labels.csv)."""
@@ -133,8 +142,8 @@ val_loader = DataLoader(dataset=val_data, batch_size=32, shuffle=False)
 #see if batch size of samples is correct (should be 32)
 print('data_loader: see if batch size of samples is correct (should be 32)')
 images, labels = next(iter(train_loader))
-print(images.shape)   
-print(labels.shape)   
+print(images.shape, images.dtype)   #[32,3,224,224] -> 32 pictures in a batch, size equal
+print(labels.shape, labels.dtype)   # 32 labels per batch 
 
 
 

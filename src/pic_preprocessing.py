@@ -1,6 +1,10 @@
 from PIL import Image
 CROP_SIZE = 224
 
+#mean for Normalisation
+NORM_MEAN = [0.5, 0.5, 0.5]
+NORM_STD = [0.5, 0.5, 0.5]
+
 def crop_center(image, size=CROP_SIZE):
     """Resize an image so its shorter side equals size, then center-crop it to a square.
 

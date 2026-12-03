@@ -2,7 +2,7 @@
 
 
 # 1. load picture
-# 2. crop to size 224x224 pixels for models with antialiasing
+# 2. crop to size 224x224 pixels for models with antialiasing with BICUBIC
 # -> 3 methods of cropping: 
 # --> resize directly go 224x224, but: strech/squash proportions matter
 # --> resize short side to 224, then crop in center, but: may cut of ears, tail
@@ -12,12 +12,14 @@
 # -> convert to Tensor
 # -> Normalize to [-1,1] for each colour channel
 # 4. create Data Loader with batch size 32
+# 5. change label -1 to 20 so that the entropy loss works? -> YIMIN? 
 
 
 
 #toDo: canlculate mean of pictures and fill padding with the mean
+# -> 
 
-#antialiasing with BICUBIC
+
 
 
 from PIL import Image
@@ -104,7 +106,7 @@ class AnimalDataset(torch.utils.data.Dataset):
         Returns:
             tuple:
                 - torch.Tensor: Image of shape (3, CROP_SIZE, CROP_SIZE),
-                  float values in [0, 1].
+                  float values in [-1, 1].
                 - int: Class label as stored in labels.csv, in {-1, 0, ..., 19}
                   (-1 = no target breed).
         """
@@ -130,6 +132,9 @@ print('AnimalDataset test')
 ds = AnimalDataset(path_to_data)
 bild, label = ds[0]
 print(bild.shape, label)
+print('Normalisation test')
+print(bild.min(), bild.max())
+
 
 
 #Dataloader

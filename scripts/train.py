@@ -1,10 +1,18 @@
 # Unified Training & MLflow Runner
 # Trains classification models (scratch CNN or pretrained backbones) in Normal (local) or MLflow mode
 
-# Pipeline Diagram:
-#   [data_dir/train + data_dir/val] -> DataLoaders -> Model (21 classes: 0..19 breeds + 20=REJECT) # TODO is Reject 20 or everything +1?
-#       -> Train/Val Loop -> Save best_model.pth + metrics + confusion_matrix.png (+ optional MLflow sync)
-# 
+# Diagram:
+#   1. Init - get Device & if MLFlow is setup
+#   2. Dataloader - Get Train & Val Loader
+#   3. Init Model - Get the Model
+#   4. Create Run in MLFlow - if MLFlow is active
+#   5. Train Loop
+#   5.1. Train one Epoch - use Train Dataset 
+#   5.2. Evaluate after one epoch - use Val Dataset
+#   5.3. Append train_loss & val_loss
+#   5.4. Send metrics also to mlflow
+#   5.5. Save best model weights by comparing f1 scores
+#   5.6. Save plots from loss & confusion matrix locally and in mlflow
 
 import os
 import argparse

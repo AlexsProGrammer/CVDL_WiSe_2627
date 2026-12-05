@@ -300,3 +300,168 @@ def save_confusion_matrix(y_true: list[int], y_pred: list[int], out_path: Path) 
 # ---
 
 # --- Main ---
+
+def run_trainer(
+    data_dir: Path,
+    out_dir: Path = Path("runs/exp_01"),
+    arch: str = "scratch_cnn",
+    pretrained: bool = False,
+    epochs: int = DEFAULT_EPOCHS,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    lr: float = DEFAULT_LR,
+    weight_decay: float = DEFAULT_WEIGHT_DECAY,
+    optimizer_name: str = "adamw",
+    img_size: int = DEFAULT_IMG_SIZE,
+    use_mlflow: bool = False,
+    experiment_name: str = "cvdl-animal-recognition",
+    run_name: str | None = None,
+    seed: int = SEED,
+    workers: int = NUM_WORKERS,
+) -> None:
+    set_seed(seed)
+    device = get_device()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Check MLflow readiness (warns and returns None if --mlflow is set but unconfigured)
+    mlflow_client = setup_mlflow(use_mlflow=use_mlflow, experiment_name=experiment_name)
+    effective_run_name = run_name or f"{arch}_ep{epochs}_lr{lr}"
+
+    config = {
+        "data_dir": str(data_dir),
+        "arch": arch,
+        "pretrained": pretrained,
+        "epochs": epochs,
+        "batch_size": batch_size,
+        "lr": lr,
+        "weight_decay": weight_decay,
+        "optimizer": optimizer_name,
+        "img_size": img_size,
+        "seed": seed,
+        "device": str(device),
+        "git_commit": get_git_commit(),
+    }
+
+    with open(out_dir / "run_config.json", "w", encoding="utf-8") as f:
+        json.dump(config, f, indent=2)
+
+    print(f"\n{'='*65}")
+    print(f"TRAINING RUN | Arch: {arch} | Device: {device} | Mode: {'MLFLOW' if mlflow_client else 'NORMAL'}")
+    print(f"{'='*65}")
+
+    # 1. Build DataLoaders, Model, Loss, Optimizer & Scheduler
+    train_loader, val_loader = build_dataloaders(data_dir, img_size, batch_size, workers)
+    model = build_model(arch=arch, num_classes=NUM_TOTAL_CLASSES, pretrained=pretrained).to(device)
+
+    # TODO (Optional Phase 2): Pass class weights into CrossEntropyLoss if tuning -1 loss weight
+    criterion = nn.CrossEntropyLoss()
+    optimizer = build_optimizer(model, optimizer_name, lr, weight_decay)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
+
+    # Start MLflow context if active
+    mlflow_run = None
+    if mlflow_client is not None:
+        mlflow_run = mlflow_client.start_run(run_name=effective_run_name)
+        mlflow_client.log_params(config)
+        mlflow_client.set_tags({
+            "git_commit": config["git_commit"],
+            "author": os.getenv("MLFLOW_TRACKING_USERNAME", "unknown"),
+            "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else str(device),
+        })
+
+    best_val_f1 = -1.0
+    best_ckpt_path = out_dir / "best_model.pt"
+    history: list[dict] = []
+
+    try:
+        for epoch in range(1, epochs + 1):
+            train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
+            val_loss, val_acc, val_f1, y_true, y_pred = evaluate(model, val_loader, criterion, device)
+            scheduler.step()
+
+            current_lr = optimizer.param_groups[0]["lr"]
+            print(
+                f"Epoch [{epoch:02d}/{epochs:02d}] | "
+                f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | "
+                f"Val Acc: {val_acc*100:5.2f}% | Val Macro-F1: {val_f1:.4f} | LR: {current_lr:.2e}"
+            )
+
+            epoch_metrics = {
+                "epoch": epoch,
+                "train_loss": train_loss,
+                "val_loss": val_loss,
+                "val_acc": val_acc,
+                "val_macro_f1": val_f1,
+                "lr": current_lr,
+            }
+            history.append(epoch_metrics)
+
+            if mlflow_client is not None:
+                mlflow_client.log_metrics(
+                    {k: v for k, v in epoch_metrics.items() if k != "epoch"},
+                    step=epoch,
+                )
+
+            # Save best checkpoint based on Macro-F1
+            if val_f1 > best_val_f1:
+                best_val_f1 = val_f1
+                torch.save(
+                    {
+                        "epoch": epoch,
+                        "arch": arch,
+                        "num_classes": NUM_TOTAL_CLASSES,
+                        "val_macro_f1": val_f1,
+                        "model_state_dict": model.state_dict(),
+                    },
+                    best_ckpt_path,
+                )
+                print(f"  --> Saved new best model (Macro-F1: {best_val_f1:.4f}) -> {best_ckpt_path}")
+
+                if mlflow_client is not None:
+                    mlflow_client.log_artifact(str(best_ckpt_path), artifact_path="checkpoints")
+
+        # Save local history & final confusion matrix
+        with open(out_dir / "metrics_history.json", "w", encoding="utf-8") as f:
+            json.dump(history, f, indent=2)
+
+        # Reload best checkpoint to generate clean final confusion matrix
+        best_state = torch.load(best_ckpt_path, map_location=device, weights_only=True)
+        model.load_state_dict(best_state["model_state_dict"])
+        _, _, _, best_y_true, best_y_pred = evaluate(model, val_loader, criterion, device)
+
+        cm_path = out_dir / "confusion_matrix.png"
+        save_confusion_matrix(best_y_true, best_y_pred, cm_path)
+        print(f"\nTraining complete. Best Val Macro-F1: {best_val_f1:.4f} | Saved outputs to {out_dir}")
+
+        if mlflow_client is not None:
+            mlflow_client.log_metric("best_val_macro_f1", best_val_f1)
+            mlflow_client.log_artifact(str(cm_path), artifact_path="plots")
+            mlflow_client.log_artifact(str(out_dir / "metrics_history.json"), artifact_path="metrics")
+
+    finally:
+        if mlflow_run is not None:
+            mlflow_client.end_run()
+
+
+def main() -> None:
+    args = parse_args()
+    run_trainer(
+        data_dir=args.data_dir,
+        out_dir=args.out_dir,
+        arch=args.arch,
+        pretrained=args.pretrained,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        weight_decay=args.weight_decay,
+        optimizer_name=args.optimizer,
+        img_size=args.img_size,
+        use_mlflow=args.mlflow,
+        experiment_name=args.experiment_name,
+        run_name=args.run_name,
+        seed=args.seed,
+        workers=args.workers,
+    )
+
+
+if __name__ == "__main__":
+    main()

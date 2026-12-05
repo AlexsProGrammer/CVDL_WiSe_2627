@@ -47,6 +47,7 @@ PARALLEL_WORKERS = 8
 # --val-ratio (optional): the ratio between training and validation images
 # --seed (optional): the seed
 # --workers (optional): the amount of parallel Threads
+# --highest-quality-first (optional): prefer highest resolution images first, even if priority is lower
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Dataset Builder")
@@ -62,6 +63,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--val-ratio", type=float, default=VAL_RATIO)
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--workers", type=int, default=PARALLEL_WORKERS)
+    parser.add_argument(
+        "--highest-quality-first",
+        action="store_true",
+        help="Prefer highest resolution images first, even if dataset priority is lower",
+    )
 
     args = parser.parse_args()
 
@@ -101,27 +107,39 @@ def load_dataset_pool(data_dir: Path) -> pd.DataFrame:
 # --- Priority-Aware Deduplication Check (using hashes) ---
 
 
-def compute_pixel_hash(path: Path) -> str | None:
+def compute_pixel_hash_and_area(path: Path) -> tuple[str | None, int]:
     try:
         with Image.open(path) as img:
-            thumb = ImageOps.exif_transpose(img).convert("L").resize((16, 16))
-            return hashlib.md5(thumb.tobytes()).hexdigest()
+            img = ImageOps.exif_transpose(img)
+            pixel_area = img.width * img.height
+            thumb = img.convert("L").resize((16, 16))
+            return hashlib.md5(thumb.tobytes()).hexdigest(), pixel_area
     except Exception:
-        return None  # Marks corrupt or unreadable files
+        return None, 0  # Marks corrupt or unreadable files
 
-def deduplicate_by_priority(pool_df: pd.DataFrame, workers: int = 8) -> pd.DataFrame:
+
+def deduplicate_by_priority(
+    pool_df: pd.DataFrame, workers: int = 8, highest_quality_first: bool = False
+) -> pd.DataFrame:
     paths = pool_df["src_path"].tolist()
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        hashes = list(
-            tqdm(executor.map(compute_pixel_hash, paths), total=len(paths), desc="Hashing")
+        stats = list(
+            tqdm(executor.map(compute_pixel_hash_and_area, paths), total=len(paths), desc="Hashing")
         )
 
     pool_df = pool_df.copy()
-    pool_df["img_hash"] = hashes
+    pool_df["img_hash"] = [h for h, _ in stats]
+    pool_df["pixel_area"] = [area for _, area in stats]
     pool_df = pool_df.dropna(subset=["img_hash"])
 
-    # Sort by priority ascending BEFORE dropping duplicates so priority 1 always wins
-    pool_df = pool_df.sort_values(by=["priority", "source", "src_path"])
+    # Sort BEFORE dropping duplicates so the preferred copy always wins
+    if highest_quality_first:
+        pool_df = pool_df.sort_values(
+            by=["pixel_area", "priority", "source", "src_path"],
+            ascending=[False, True, True, True],
+        )
+    else:
+        pool_df = pool_df.sort_values(by=["priority", "source", "src_path"])
     return pool_df.drop_duplicates(subset=["img_hash"], keep="first").reset_index(drop=True)
 
 
@@ -134,6 +152,7 @@ def sample_hierarchical_quotas(
     target_per_breed: int = 550,
     target_rejects: int = 1300,
     seed: int = 42,
+    highest_quality_first: bool = False,
 ) -> pd.DataFrame:
     selected_chunks = []
 
@@ -142,16 +161,35 @@ def sample_hierarchical_quotas(
         class_pool = clean_df[clean_df["label"] == class_id]
         remaining = quota
 
-        for (priority_tier, _source), tier_df in class_pool.groupby(["priority", "source"], sort=True):
-            if remaining <= 0:
-                break
+        if highest_quality_first:
+            ranked_pool = class_pool.sample(frac=1.0, random_state=seed + int(class_id))
+            ranked_pool = ranked_pool.sort_values(
+                by=["pixel_area", "priority"], ascending=[False, True], kind="mergesort"
+            )
+            source_counts: dict[str, int] = {}
+            chosen_indices = []
+            for row in ranked_pool.itertuples():
+                if remaining <= 0:
+                    break
+                src = row.source
+                cap = math.ceil(quota * float(row.max_share))
+                if source_counts.get(src, 0) < cap:
+                    chosen_indices.append(row.Index)
+                    source_counts[src] = source_counts.get(src, 0) + 1
+                    remaining -= 1
+            if chosen_indices:
+                selected_chunks.append(ranked_pool.loc[chosen_indices])
+        else:
+            for (priority_tier, _source), tier_df in class_pool.groupby(["priority", "source"], sort=True):
+                if remaining <= 0:
+                    break
 
-            tier_df = tier_df.sample(frac=1.0, random_state=seed + int(priority_tier))
-            tier_cap = math.ceil(quota * float(tier_df["max_share"].iloc[0]))
-            take_n = min(len(tier_df), remaining, tier_cap)
+                tier_df = tier_df.sample(frac=1.0, random_state=seed + int(priority_tier))
+                tier_cap = math.ceil(quota * float(tier_df["max_share"].iloc[0]))
+                take_n = min(len(tier_df), remaining, tier_cap)
 
-            selected_chunks.append(tier_df.head(take_n))
-            remaining -= take_n
+                selected_chunks.append(tier_df.head(take_n))
+                remaining -= take_n
 
         if remaining > 0:
             name = "REJECT(-1)" if class_id == REJECT else CLASSES[class_id]
@@ -264,15 +302,18 @@ def run_builder(
     val_ratio: float = VAL_RATIO,
     seed: int = SEED,
     workers: int = PARALLEL_WORKERS,
+    highest_quality_first: bool = False,
 ) -> None:
     # 1. Load & Combine all Datasets
     df = load_dataset_pool(data_dir)
 
     # 2. Priority-Aware Deduplication Check
-    clean_df = deduplicate_by_priority(df, workers)
+    clean_df = deduplicate_by_priority(df, workers, highest_quality_first=highest_quality_first)
 
     # 3. Hierarchical Quota Sampling
-    final_df = sample_hierarchical_quotas(clean_df, per_breed, rejects, seed)
+    final_df = sample_hierarchical_quotas(
+        clean_df, per_breed, rejects, seed, highest_quality_first=highest_quality_first
+    )
 
     # 4. Train / Val Split
     full_df, train_df, val_df = split_and_number(final_df, val_ratio, seed)
@@ -293,7 +334,8 @@ def main() -> None:
         rejects=args.rejects,
         val_ratio=args.val_ratio,
         seed=args.seed,
-        workers=args.workers
+        workers=args.workers,
+        highest_quality_first=args.highest_quality_first,
     )
 
 

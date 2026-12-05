@@ -29,6 +29,8 @@ from PIL import Image
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
 from tqdm import tqdm
 
+from src.pipeline import pipeline_forward
+
 REJECT = -1
 
 # Official class mapping fixed by the chair (index -> species). Train your
@@ -66,7 +68,8 @@ class Model(nn.Module):
     """
 
     def forward(self, image: Image.Image) -> int:
-        return random.randint(-1, NUM_CLASSES - 1)
+        # return random.randint(-1, NUM_CLASSES - 1)
+        return pipeline_forward(image)
 
 
 if __name__ == "__main__":

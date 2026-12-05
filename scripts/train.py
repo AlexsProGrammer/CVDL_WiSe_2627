@@ -1,6 +1,11 @@
 # Unified Training & MLflow Runner
 # Trains classification models (scratch CNN or pretrained backbones) in Normal (local) or MLflow mode
 
+# Pipeline Diagram:
+#   [data_dir/train + data_dir/val] -> DataLoaders -> Model (21 classes: 0..19 breeds + 20=REJECT) # TODO is Reject 20 or everything +1?
+#       -> Train/Val Loop -> Save best_model.pt + metrics + confusion_matrix.png (+ optional MLflow sync)
+
+
 import os
 import json
 import random

@@ -26,6 +26,7 @@ from inference import CLASSES, REJECT
 # ---
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
+SMALL_IMAGE_SIZE = 64
 CLASS_TO_ID = {cls_name: idx for idx, cls_name in enumerate(CLASSES)}
 
 # Map alternative / dataset-specific breed names to canonical CLASSES entries
@@ -286,10 +287,10 @@ def audit_images(df: pd.DataFrame, workers: int = 8) -> pd.DataFrame:
     if not clean_df.empty:
         min_w, max_w = clean_df["width"].min(), clean_df["width"].max()
         min_h, max_h = clean_df["height"].min(), clean_df["height"].max()
-        tiny = clean_df[(clean_df["width"] < 64) | (clean_df["height"] < 64)]
+        tiny = clean_df[(clean_df["width"] < SMALL_IMAGE_SIZE) | (clean_df["height"] < SMALL_IMAGE_SIZE)]
         print(f"Width range    : {min_w}px - {max_w}px")
         print(f"Height range   : {min_h}px - {max_h}px")
-        print(f"Tiny (<64px)   : {len(tiny):,}")
+        print(f"Tiny (<{SMALL_IMAGE_SIZE}px)   : {len(tiny):,}")
 
     return clean_df.drop(columns=["ok", "error"])
 

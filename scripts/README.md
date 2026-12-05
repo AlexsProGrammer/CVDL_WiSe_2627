@@ -1,5 +1,16 @@
 # Readme for scirpts
 
+## Train
+
+```bash
+# 1. Normal local mode (fast debugging on dataset_mini)
+python -m scripts.train --data-dir data/output/dataset_mini --arch scratch_cnn --epochs 5 --out-dir runs/mini_test
+
+# 2. MLflow VPS mode (full run on dataset_v1; warns and falls back if .env/venv isn't ready)
+python -m scripts.train --data-dir data/output/dataset_v1 --arch scratch_cnn --epochs 20 --mlflow --run-name scratch_v0
+```
+
+---
 
 ## Analyser EDA
 

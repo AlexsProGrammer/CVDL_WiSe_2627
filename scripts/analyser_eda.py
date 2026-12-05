@@ -26,7 +26,7 @@ from inference import CLASSES, REJECT
 # ---
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
-SMALL_IMAGE_SIZE = 64
+SMALL_IMAGE_SIZE = 224
 CLASS_TO_ID = {cls_name: idx for idx, cls_name in enumerate(CLASSES)}
 
 # Map alternative / dataset-specific breed names to canonical CLASSES entries

@@ -35,6 +35,7 @@ VAL_RATIO = 0.09
 SEED = 37
 
 PARALLEL_WORKERS = 8
+MIN_IMAGE_SIZE = 224
 
 
 # --- CLI Flags ---
@@ -48,6 +49,8 @@ PARALLEL_WORKERS = 8
 # --seed (optional): the seed
 # --workers (optional): the amount of parallel Threads
 # --highest-quality-first (optional): prefer highest resolution images first, even if priority is lower
+# --filter-small (optional): filter out images where both sides are smaller than --min-size
+# --min-size (optional): minimum size for at least one side when --filter-small is enabled
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Dataset Builder")
@@ -67,6 +70,17 @@ def parse_args() -> argparse.Namespace:
         "--highest-quality-first",
         action="store_true",
         help="Prefer highest resolution images first, even if dataset priority is lower",
+    )
+    parser.add_argument(
+        "--filter-small",
+        action="store_true",
+        help="Filter out images where both width and height are smaller than --min-size",
+    )
+    parser.add_argument(
+        "--min-size",
+        type=int,
+        default=MIN_IMAGE_SIZE,
+        help="Minimum size for at least one side when --filter-small is enabled",
     )
 
     args = parser.parse_args()
@@ -107,30 +121,42 @@ def load_dataset_pool(data_dir: Path) -> pd.DataFrame:
 # --- Priority-Aware Deduplication Check (using hashes) ---
 
 
-def compute_pixel_hash_and_area(path: Path) -> tuple[str | None, int]:
+def compute_image_stats(path: Path) -> tuple[str | None, int, int, int]:
     try:
         with Image.open(path) as img:
             img = ImageOps.exif_transpose(img)
-            pixel_area = img.width * img.height
+            w, h = img.width, img.height
             thumb = img.convert("L").resize((16, 16))
-            return hashlib.md5(thumb.tobytes()).hexdigest(), pixel_area
+            return hashlib.md5(thumb.tobytes()).hexdigest(), w, h, w * h
     except Exception:
-        return None, 0  # Marks corrupt or unreadable files
+        return None, 0, 0, 0  # Marks corrupt or unreadable files
 
 
 def deduplicate_by_priority(
-    pool_df: pd.DataFrame, workers: int = 8, highest_quality_first: bool = False
+    pool_df: pd.DataFrame,
+    workers: int = 8,
+    highest_quality_first: bool = False,
+    filter_small: bool = False,
+    min_size: int = MIN_IMAGE_SIZE,
 ) -> pd.DataFrame:
     paths = pool_df["src_path"].tolist()
     with ThreadPoolExecutor(max_workers=workers) as executor:
         stats = list(
-            tqdm(executor.map(compute_pixel_hash_and_area, paths), total=len(paths), desc="Hashing")
+            tqdm(executor.map(compute_image_stats, paths), total=len(paths), desc="Hashing")
         )
 
     pool_df = pool_df.copy()
-    pool_df["img_hash"] = [h for h, _ in stats]
-    pool_df["pixel_area"] = [area for _, area in stats]
+    pool_df["img_hash"] = [h for h, _, _, _ in stats]
+    pool_df["width"] = [w for _, w, _, _ in stats]
+    pool_df["height"] = [h for _, _, h, _ in stats]
+    pool_df["pixel_area"] = [area for _, _, _, area in stats]
     pool_df = pool_df.dropna(subset=["img_hash"])
+
+    if filter_small:
+        before = len(pool_df)
+        pool_df = pool_df[(pool_df["width"] >= min_size) | (pool_df["height"] >= min_size)]
+        filtered = before - len(pool_df)
+        print(f"Filtered out {filtered:,} images with both sides < {min_size}px")
 
     # Sort BEFORE dropping duplicates so the preferred copy always wins
     if highest_quality_first:
@@ -303,12 +329,20 @@ def run_builder(
     seed: int = SEED,
     workers: int = PARALLEL_WORKERS,
     highest_quality_first: bool = False,
+    filter_small: bool = False,
+    min_size: int = MIN_IMAGE_SIZE,
 ) -> None:
     # 1. Load & Combine all Datasets
     df = load_dataset_pool(data_dir)
 
     # 2. Priority-Aware Deduplication Check
-    clean_df = deduplicate_by_priority(df, workers, highest_quality_first=highest_quality_first)
+    clean_df = deduplicate_by_priority(
+        df,
+        workers,
+        highest_quality_first=highest_quality_first,
+        filter_small=filter_small,
+        min_size=min_size,
+    )
 
     # 3. Hierarchical Quota Sampling
     final_df = sample_hierarchical_quotas(
@@ -336,6 +370,8 @@ def main() -> None:
         seed=args.seed,
         workers=args.workers,
         highest_quality_first=args.highest_quality_first,
+        filter_small=args.filter_small,
+        min_size=args.min_size,
     )
 
 

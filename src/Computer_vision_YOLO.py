@@ -1,4 +1,5 @@
 from ultralytics import YOLO
+import csv
 
 model = YOLO("yolo11n.pt")
 
@@ -13,8 +14,7 @@ def detect_animals(arrayoftensors, device):
         # max_det is the maximum number of detections to return
     return resultslist
 
-def crop_and_organize(resultslist):
-    cropped_images = []
+def crop_and_organize(resultslist, filenames):
     sorted_boxesall = []
     for results in resultslist:
         areas = results.boxes.xywh[:, 2] * results.boxes.xywh[:, 3]
@@ -22,12 +22,17 @@ def crop_and_organize(resultslist):
         sorted_boxes = results.boxes[indices]
         sorted_boxesall.append(sorted_boxes)
         #sorting the boxes 
-    for i in range(len(sorted_boxesall)):
-        animals = []
-        for j in range(len(sorted_boxesall[i])):
-            x1, y1, x2, y2 = sorted_boxesall[i][j].xyxy[0].int().tolist()
-            animals.append([x1, y1, x2, y2])
-        cropped_images.append(animals)
-    return cropped_images
-        
+    with open("test_boxes.csv", "w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["filename", "x1", "y1", "x2", "y2"])
+        for i in range(len(sorted_boxesall)):      
+            if len(sorted_boxesall[i]) == 0:
+                writer.writerow([filenames[i], "", "", "", ""])
+            for j in range(len(sorted_boxesall[i])):
+                x1, y1, x2, y2 = sorted_boxesall[i][j].xyxy[0].int().tolist()
+                writer.writerow([filenames[i], x1, y1, x2, y2])
+
+
+
+
     

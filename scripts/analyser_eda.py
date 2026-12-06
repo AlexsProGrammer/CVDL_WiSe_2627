@@ -102,7 +102,7 @@ def match_class(text: str) -> str | None:
 def map_to_target_id(raw_label: str) -> int:
     raw_str = str(raw_label).strip()
 
-    # Keep existing integer labels (e.g. val_official)
+    # Keep existing integer labels (like val_official)
     if raw_str.lstrip("-").isdigit():
         val = int(raw_str)
         return val if 0 <= val < len(CLASSES) else REJECT
@@ -184,11 +184,11 @@ def print_summary(df: pd.DataFrame, top_n_unmatched: int = 15) -> None:
 
 # --- Stage 3: Image Integrity & Contact Sheet ---
 
-# Checks if images are corrupted and the min and max height/width
+# Checks if images are corrupted and print the min and max height/width
 def audit_images(df: pd.DataFrame, workers: int = 8) -> pd.DataFrame:
     paths = [Path(p) for p in df["path"]]
 
-    # ThreadPoolExecutor works well here because Pillow releases the GIL during C-level image decoding
+    # ThreadPoolExecutor works well here because Pillow releases the GIL (Global Interpreter Lock) during C-level image decoding
     with ThreadPoolExecutor(max_workers=workers) as ex:
         stats = list(tqdm(ex.map(get_image_stats, paths), total=len(paths), desc="Auditing"))
 
@@ -254,21 +254,27 @@ def run_analysis(
     only_reject: bool,
     workers: int,
 ) -> None:
+    # 1. Load Dataset
     print(f"Scanning {data_dir} using format='{fmt}'...")
     df = load_records(data_dir, fmt, labels_csv)
     if df.empty:
         print(f"[!] No supported images found in {data_dir}")
         return
 
+    # 2. Map Labels
     # Map unique raw labels once instead of running regex on every row
     label_map = {lbl: map_to_target_id(lbl) for lbl in df["raw_label"].unique()}
     df["label"] = df["raw_label"].map(label_map)
+    
+    # 3. Print Summary
     print_summary(df)
 
+    # 4. Audit Images (optional)
     clean_df = None
     if check_images:
         clean_df = audit_images(df, workers=workers)
 
+    # 5. Unified Export (optional)
     if unified_export:
         if clean_df is None:
             clean_df = audit_images(df, workers=workers)

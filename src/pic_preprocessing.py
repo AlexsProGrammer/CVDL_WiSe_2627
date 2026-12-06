@@ -26,8 +26,7 @@ def crop_center(image, size=CROP_SIZE):
         Parts of the longer side are discarded, which may cut off
         relevant regions near the image border (e.g. ears or tail).
     """
-
-    
+        
     width, height = image.size
     min_side = min(width, height) #shorter side becomes size, longer side gets cropped
     factor = size/min_side

@@ -1,7 +1,7 @@
 # Dataset + DataLoader
 
 
-# 1. load picture
+# 1. get Detector Coordinates from csv and crop image with margin 10%
 # 2. crop to size 224x224 pixels for models with antialiasing with BICUBIC
 # -> 3 methods of cropping: 
 # --> resize directly go 224x224, but: strech/squash proportions matter
@@ -35,23 +35,30 @@ from pathlib import Path
 from pic_preprocessing import crop_center, padding_resize, CROP_SIZE, NORM_MEAN, NORM_STD
 
 
-#resize all images in validation dataset to 224x224
-path_to_CVDL_val_img = Path('/Users/florentine/git-Repos/Universität/AnimalRecognitionChallenge/images')
-pics = sorted(path_to_CVDL_val_img.glob('*.jpg'))
 
+path_to_CVDL_val_img = Path('/Users/florentine/git-Repos/Universität/AnimalRecognitionChallenge/images')
 path_to_mini_train = Path('/Users/florentine/git-Repos/dataset_mini/train')
 path_to_mini_val = Path('/Users/florentine/git-Repos/dataset_mini/val')
+path_to_coordinates = '/Users/florentine/git-Repos/Universität/AnimalRecognitionChallenge/images/test_boxes.csv'
 
+CROP_MARGIN = 0.1
 
-# for image in pics[:5]: 
-#     result = crop_center(image)
-#     print(image.name, result.size)
+# pics = sorted(path_to_CVDL_val_img.glob('*.jpg'))
+
+# test_boxes = [
+#     (300, 170, 475, 440),    # 0000.jpg (Label 17, Husky): linker Husky vorne, 175 x 270
+#     (20, 20, 140, 120),      # 0001.jpg (Label -1, Geldautomat): kein Tier -> Beispiel-Crop, 120 x 100
+#     (495, 300, 675, 405),    # 0002.jpg (Label 19, Rottweiler): schwarzer Hund hinter den Schafen, 180 x 105
+#     (0, 130, 720, 1225),     # 0003.jpg (Label 11, Mops): füllt fast das ganze Bild, 720 x 1095
+#     (110, 770, 275, 1015),   # 0004.jpg (Label -1, Gong): kleiner weißer Hund links am Rand, 165 x 245
+# ]
 
 # #plot pictures padded
 # plt.figure(figsize=(15, 6))
-# for i, image in enumerate(pics[:5]):
-#     original = Image.open(image)
-#     padded = crop_center(image)
+# for i, (image, box) in enumerate(zip(pics[:5], test_boxes)):
+#     original = Image.open(image).convert('RGB')
+#     small = original.crop(box)
+#     padded = padding_resize(small)
 
 #     plt.subplot(2, 5, i + 1)          #original pictures 
 #     plt.imshow(original)
@@ -66,40 +73,35 @@ path_to_mini_val = Path('/Users/florentine/git-Repos/dataset_mini/val')
 # plt.show()
 
 
-#DataLoader
-path_to_data = '/Users/florentine/git-Repos/Universität/AnimalRecognitionChallenge/images/'
-
-
+#structure folder: 
+# data_folder 
+#   all the images.jpg
+#   labels.csv
+#   boxes.csv
 class AnimalDataset(torch.utils.data.Dataset):
-    """PyTorch Dataset for the cat/dog breed images of the Animal Recognition Challenge.
 
-    Expects a folder that contains the images and a ``labels.csv`` file with the
-    columns ``filename`` and ``label`` (the same format as the official
-    validation set read by ``inference.py``). Images are loaded lazily, one at a
-    time, when they are requested, so the whole dataset never has to fit into
-    memory.
-    Each image is resized to a square of CROP_SIZE x CROP_SIZE pixels with
-    ``padding_resize`` (aspect ratio kept, shorter side padded) and converted
-    to a tensor.
-
-    Args:
-        data_folder (str or pathlib.Path): Folder with the images and labels.csv.
-
-    Example:
-        >>> ds = AnimalDataset("data/output/mini/val")
-        >>> image, label = ds[0]
-        >>> image.shape
-        torch.Size([3, 224, 224])
-    """
-
-    def __init__(self, data_folder):
-        #set path-object with folder pathway
+    def __init__(self, data_folder, det_boxes=None):
+        """
+        Args:
+            data_folder (str or Path): folder with the images and labels.csv
+            det_boxes (str or Path): path to a csv with the detector boxes
+                (columns: filename, x1, y1, x2, y2). If None (Detector did not detect cat/dog), 
+                the whole image is used.
+        """
         self.data_folder = Path(data_folder)
-        #save filename and label as dataframe
-        self.labels_df = pd.read_csv(f'{self.data_folder}/labels.csv')
-            
+        self.labels_df = pd.read_csv(self.data_folder / 'labels.csv')
+
+        #if detector was used on the pictures: add box coordinates to the table
+        if det_boxes is not None:
+            boxes_df = pd.read_csv(det_boxes)
+
+            #how='left': keeps all images from labels.csv, so coordinates are added to df, labels are unchanged
+            #no box detected: writes NaN in x1, y1, x2, y2 (-> whole image is used later)
+            #TODO: remove Images without boxes? 
+            self.labels_df = pd.merge(self.labels_df, boxes_df, on='filename', how='left')
+        
     def __getitem__(self, idx):
-        """Load, resize and convert the image at position ``idx``.
+        """Load, crop, resize and convert the image at position ``idx``.
 
         Args:
             idx (int): Row index in labels.csv.
@@ -111,15 +113,24 @@ class AnimalDataset(torch.utils.data.Dataset):
                 - int: Class label as stored in labels.csv, in {-1, 0, ..., 19}
                   (-1 = no target breed).
         """
-        #get picture and label from .csv
-        filename = self.labels_df.iloc[idx]['filename']
-        label = self.labels_df.iloc[idx]['label']
 
-        path_to_pic = self.data_folder / filename
+        #get picture and label (at idx) from .csv
+        row = self.labels_df.iloc[idx]
+        filename = row['filename']
+        label = row['label']
 
-        #Flavios Detector hier anwenden
-    
-        resized_img = padding_resize(path_to_pic) #resize image to 224x224
+        img = Image.open(self.data_folder / filename).convert('RGB') #open picture at row idx, always 3 colour channels
+
+        #crop picture to detector box x1 -> x2 and y1 -> y2 with CROP_MARGIN% Margin
+        if pd.isna(row['x1']): 
+            crop_img = img #if no coordinates: take whole picture
+        else: 
+            crop_img = img.crop((row['x1'], row['y1'], row['x2'], row['y2']))
+
+        #resize to 224x224
+        resized_img = padding_resize(crop_img)
+
+        #toTensor
         img_tensor = transforms.ToTensor() (resized_img) #transform to tensor
 
         #normalisation to -1,1 
@@ -132,12 +143,11 @@ class AnimalDataset(torch.utils.data.Dataset):
         return len(self.labels_df)
 
 print('AnimalDataset test')
-ds = AnimalDataset(path_to_data)
+ds = AnimalDataset(path_to_CVDL_val_img, path_to_coordinates)
 bild, label = ds[0]
 print(bild.shape, label)
 print('Normalisation test')
 print(bild.min(), bild.max())
-
 
 
 #Dataloader

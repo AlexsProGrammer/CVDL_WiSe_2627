@@ -13,7 +13,7 @@ def detect_animals(arrayoftensors, device):
         # max_det is the maximum number of detections to return
     return resultslist
 
-def crop_and_organize(resultslist, arrayoftensors):
+def crop_and_organize(resultslist):
     cropped_images = []
     sorted_boxesall = []
     for results in resultslist:
@@ -23,9 +23,11 @@ def crop_and_organize(resultslist, arrayoftensors):
         sorted_boxesall.append(sorted_boxes)
         #sorting the boxes 
     for i in range(len(sorted_boxesall)):
+        animals = []
         for j in range(len(sorted_boxesall[i])):
             x1, y1, x2, y2 = sorted_boxesall[i][j].xyxy[0].int().tolist()
-            cropped_images.append(arrayoftensors[i][:, y1:y2, x1:x2])
+            animals.append([x1, y1, x2, y2])
+        cropped_images.append(animals)
     return cropped_images
         
     

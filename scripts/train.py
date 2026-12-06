@@ -161,10 +161,10 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 
 # --- Main Training Loop ---
 
-def train(data_dir: Path, out_dir: Path, epochs: int, batch_size: int, lr: float, mlflow: bool, experiment_name: str, run_name: str):
+def train(data_dir: Path, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     out_dir.mkdir(parents=True, exist_ok=True)
-    use_mlflow = check_mlflow(mlflow)
+    use_mlflow = check_mlflow(enable_mlflow)
 
     # TODO: Load train_loader and val_loader
     # Note: Make sure label -1 in labels.csv is mapped to index 20 for CrossEntropyLoss!
@@ -247,7 +247,7 @@ def main():
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
-        mlflow=args.mlflow,
+        enable_mlflow=args.mlflow,
         experiment_name=args.experiment_name,
         run_name=args.run_name
     )

@@ -2,12 +2,16 @@
 data/*
 val_official/
 weights/
+eda_output/
 *.pth
 *.pt
 *.onnx
 *.jpg
 *.zip
 .env
+
+# Temp scirpts
+scripts/analyser_unified.py
 
 
 # ---

@@ -1,23 +1,24 @@
 # Dataset + DataLoader
 
 
-# 1. get Detector Coordinates from csv and crop image with margin 10%
-# 2. crop to size 224x224 pixels for models with antialiasing with BICUBIC
+# 1. get Detector Coordinates from csv (optional) and crop image to the box (TODO: margin 10%)
+# 2. resize to 224x224 pixels for models with antialiasing with BICUBIC (functions in pic_preprocessing.py)
 # -> 3 methods of cropping: 
 # --> resize directly go 224x224, but: strech/squash proportions matter
 # --> resize short side to 224, then crop in center, but: may cut of ears, tail
-# this: --> pad to square and tehn resize, but: pixel wasted on padding. 
+# this: --> resize long side to 224, then pad to square, but: pixel wasted on padding. 
 
 # 3. create Dataset class
 # -> convert to Tensor
 # -> Normalize to [-1,1] for each colour channel
 # 4. create Data Loader with batch size 32
-# 5. change label -1 to 20 so that the entropy loss works? -> YIMIN? 
+# 5. change label -1 to 20 so that the CrossEntropyLoss works -> not here, Yimin's to_training_labels in the training loop? (ask team)
 
 
 
-#toDo: canlculate mean of pictures and fill padding with the mean
-# -> pretrained ResNet
+#TODO: fill padding with the mean colour (NORM_MEAN * 255) instead of black -> 0 after normalisation
+#TODO: normalisation values
+# -> pretrained ResNet: ImageNet mean/std
 # -> scratch model mit eigenen Werten? 
 
 
@@ -32,7 +33,7 @@ from torchvision import transforms
 from torch.utils.data import Dataset, DataLoader
 from pathlib import Path
 
-from pic_preprocessing import crop_center, padding_resize, CROP_SIZE, NORM_MEAN, NORM_STD
+from pic_preprocessing import resize_center, padding_resize, CROP_SIZE, NORM_MEAN, NORM_STD, crop_box, CROP_MARGIN 
 
 
 
@@ -41,7 +42,7 @@ path_to_mini_train = Path('/Users/florentine/git-Repos/dataset_mini/train')
 path_to_mini_val = Path('/Users/florentine/git-Repos/dataset_mini/val')
 path_to_coordinates = '/Users/florentine/git-Repos/Universität/AnimalRecognitionChallenge/images/test_boxes.csv'
 
-CROP_MARGIN = 0.1
+
 
 # pics = sorted(path_to_CVDL_val_img.glob('*.jpg'))
 
@@ -77,22 +78,23 @@ CROP_MARGIN = 0.1
 # data_folder 
 #   all the images.jpg
 #   labels.csv
-#   boxes.csv
+#   boxes.csv (optional, any name: path is given with det_boxes)
 class AnimalDataset(torch.utils.data.Dataset):
 
     def __init__(self, data_folder, det_boxes=None):
         """
         Args:
             data_folder (str or Path): folder with the images and labels.csv
-            det_boxes (str or Path): path to a csv with the detector boxes
-                (columns: filename, x1, y1, x2, y2). If None (Detector did not detect cat/dog), 
-                the whole image is used.
+            det_boxes (str or Path, optional): path to a csv with the detector boxes
+                (columns: filename, x1, y1, x2, y2). If None, no detector is used and the
+                whole image is used. Empty box (detector did not detect cat/dog) -> whole image.
         """
         self.data_folder = Path(data_folder)
         self.labels_df = pd.read_csv(self.data_folder / 'labels.csv')
+        self.used_detector = det_boxes is not None #TRUE if Detector was used and coordinates are there
 
         #if detector was used on the pictures: add box coordinates to the table
-        if det_boxes is not None:
+        if self.used_detector:
             boxes_df = pd.read_csv(det_boxes)
 
             #how='left': keeps all images from labels.csv, so coordinates are added to df, labels are unchanged
@@ -121,11 +123,11 @@ class AnimalDataset(torch.utils.data.Dataset):
 
         img = Image.open(self.data_folder / filename).convert('RGB') #open picture at row idx, always 3 colour channels
 
-        #crop picture to detector box x1 -> x2 and y1 -> y2 with CROP_MARGIN% Margin
-        if pd.isna(row['x1']): 
+        #crop picture to detector box x1 -> x2 and y1 -> y2 (TODO: add CROP_MARGIN)
+        if not self.used_detector or pd.isna(row['x1']):    #either no detector used or no box found for this picture
             crop_img = img #if no coordinates: take whole picture
         else: 
-            crop_img = img.crop((row['x1'], row['y1'], row['x2'], row['y2']))
+            crop_img = crop_box(img, (row['x1'] , row['y1'], row['x2'], row['y2']))
 
         #resize to 224x224
         resized_img = padding_resize(crop_img)
@@ -152,8 +154,8 @@ print(bild.min(), bild.max())
 
 #Dataloader
 #takes dataset (from class above) and makes batches size 32 out of it
-train_data = AnimalDataset(path_to_mini_train)
-val_data = AnimalDataset(path_to_mini_val)
+train_data = AnimalDataset(path_to_mini_train, path_to_coordinates)
+val_data = AnimalDataset(path_to_mini_val, path_to_coordinates)
 train_loader = DataLoader(dataset=train_data, batch_size=32, shuffle=True)
 val_loader = DataLoader(dataset=val_data, batch_size=32, shuffle=False)
 
@@ -162,7 +164,4 @@ print('data_loader: see if batch size of samples is correct (should be 32)')
 images, labels = next(iter(train_loader))
 print(images.shape, images.dtype)   #[32,3,224,224] -> 32 pictures in a batch, size equal
 print(labels.shape, labels.dtype)   # 32 labels per batch 
-
-
-
 

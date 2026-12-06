@@ -1,12 +1,44 @@
 from PIL import Image
 CROP_SIZE = 224 #output size of all pictures for the model (224x224)
+CROP_MARGIN = 0.1
 
 #mean and std for Normalisation: maps [0,1] to [-1,1] for each colour channel
 #TODO: for pretrained models change to ImageNet values
 NORM_MEAN = [0.5, 0.5, 0.5]
 NORM_STD = [0.5, 0.5, 0.5]
 
-def crop_center(image, size=CROP_SIZE):
+def crop_box(image, box, margin=CROP_MARGIN): 
+    """Crop an image to a detector box, enlarged by a margin on every side.
+
+    The margin is a fraction of the box width (left/right) and box height
+    (top/bottom), so the crop keeps a bit of context around the animal
+    (e.g. ears or tail). The enlarged box is clipped to the image borders.
+
+    Args:
+        image (PIL Image): Image to crop.
+        box (tuple): Box coordinates (x1, y1, x2, y2) 
+        margin (float): Fraction of the box size added on each side.
+            Defaults to CROP_MARGIN (= 10 %)
+
+    Returns:
+        PIL.Image.Image: The cropped image (size depends on box and margin).
+    """
+    
+    width, heigth = image.size
+    x1, y1, x2, y2 = box
+    box_width = x2 - x1
+    box_height = y2 - y1
+    new_x1 = max(0, x1 - box_width * margin)
+    new_x2 = min(width, x2 + box_width * margin)
+    new_y1 = max(0, y1 - box_height * margin)
+    new_y2 = min(heigth, y2 + box_height * margin)
+
+    crop_image = image.crop((new_x1, new_y1, new_x2, new_y2))
+
+    return crop_image
+
+
+def resize_center(image, size=CROP_SIZE):
     """Resize an image so its shorter side equals size, then center-crop it to a square.
 
     The aspect ratio is preserved during resizing. Bicubic resampling is used,
@@ -26,7 +58,7 @@ def crop_center(image, size=CROP_SIZE):
         Parts of the longer side are discarded, which may cut off
         relevant regions near the image border (e.g. ears or tail).
     """
-        
+
     width, height = image.size
     min_side = min(width, height) #shorter side becomes size, longer side gets cropped
     factor = size/min_side
@@ -67,3 +99,5 @@ def padding_resize(image, size=CROP_SIZE):
     square = Image.new('RGB', (size, size), color=(0,0,0,)) #creates black square to paste small_img in
     square.paste(small_img, ((size-new_width)//2, (size-new_height)//2)) #needs coordinates of top, left pixel    
     return square
+
+

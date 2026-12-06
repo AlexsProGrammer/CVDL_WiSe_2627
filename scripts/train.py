@@ -2,11 +2,11 @@
 # Trains classification models (scratch CNN or pretrained backbones) in Normal (local) or MLflow mode
 
 # Diagram:
-#   1. Init - get Device & if MLFlow is setup
+#   1. Init - get Device & MLFlow is setup if available
 #   2. Dataloader - Get Train & Val Loader
 #   3. Init Model - Get the Model
 #   4. Create Run in MLFlow - if MLFlow is active
-#   5. Train Loop
+#   5. Train Loop:
 #   5.1. Train one Epoch - use Train Dataset 
 #   5.2. Evaluate after one epoch - use Val Dataset
 #   5.3. Append train_loss & val_loss
@@ -34,7 +34,7 @@ except ImportError:
 
 from inference import CLASSES
 
-load_dotenv()  # Loads MLFLOW_TRACKING_URI, USERNAME, PASSWORD from .env
+load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
 
 NUM_CLASSES = len(CLASSES) + 1  # 20 target breeds (0..19) + 1 reject class (20)
 
@@ -44,7 +44,7 @@ NUM_CLASSES = len(CLASSES) + 1  # 20 target breeds (0..19) + 1 reject class (20)
 # --data-dir (required): root dataset folder containing train/ and val/ subfolders
 # --out-dir (optional): folder to save checkpoints, metrics, and plots locally
 # --epochs (optional): number of training epochs
-# --batch-size (optional): mini-batch size
+# --batch-size (optional): batch size
 # --lr (optional): learning rate
 # --mlflow (optional): enable MLflow tracking (falls back to normal mode with warning if unconfigured)
 # --experiment-name (optional): MLflow experiment name
@@ -53,7 +53,7 @@ NUM_CLASSES = len(CLASSES) + 1  # 20 target breeds (0..19) + 1 reject class (20)
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
 
-    parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/")
+    parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -77,7 +77,7 @@ def get_git_commit() -> str:
 
 
 def check_mlflow(use_mlflow: bool) -> bool:
-    """Checks if --mlflow is requested and properly configured in .venv and .env."""
+    # Checks if --mlflow is set and properly configured in .venv and .env.
     if not use_mlflow:
         return False
     if mlflow is None:
@@ -89,28 +89,28 @@ def check_mlflow(use_mlflow: bool) -> bool:
     return True
 
 
-# --- Train & Eval Steps (from Homework) ---
+# --- Train & Eval Steps ---
 
 def train_one_epoch(model, train_loader, optimizer, criterion, device) -> float:
     model.train()
     total_loss = 0.0
 
-    for images, labels in tqdm(train_loader, desc="Train", leave=False):
-        images = images.to(device)
+    for images, labels in tqdm(train_loader, desc="Train", leave=False): # leave=False removes the progress bar (optional)
+        images = images.to(device) # 
         labels = labels.to(device)
 
-        optimizer.zero_grad()          # Clear old gradients
-        pred = model(images)           # Forward pass (raw logits, no softmax)
-        loss = criterion(pred, labels) # Compute CrossEntropyLoss
-        loss.backward()                # Backpropagation
-        optimizer.step()               # Update weights
+        optimizer.zero_grad()
+        pred = model(images)
+        loss = criterion(pred, labels)
+        loss.backward()
+        optimizer.step()
 
-        total_loss += loss.item() * labels.size(0)
+        total_loss += loss.item() * labels.size(0) # Multiply by size of batch to get the loss back to a total sum of the batch (eg Batch size 32, but last batch is only 6, these 6 images would have higher impact)
 
-    return total_loss / len(train_loader.dataset)
+    return total_loss / len(train_loader.dataset) # Divide Loss by length of dataset to remove the scaling we just did above
 
 
-def evaluate(model, val_loader, criterion, device):
+def evaluate(model, val_loader, criterion, device) -> tuple[float, float, float, list, list]:
     model.eval()
     total_loss = 0.0
     all_preds = []
@@ -123,15 +123,15 @@ def evaluate(model, val_loader, criterion, device):
 
             pred = model(images)
             loss = criterion(pred, labels)
-            total_loss += loss.item() * labels.size(0)
+            total_loss += loss.item() * labels.size(0) # Same as in train_one_epoch
 
             predicted_classes = pred.argmax(dim=1)
-            all_preds.extend(predicted_classes.cpu().tolist())
+            all_preds.extend(predicted_classes.cpu().tolist()) # Moves tensore from GPU back to RAM (cpu) and convert to normal list
             all_labels.extend(labels.cpu().tolist())
 
     val_loss = total_loss / len(val_loader.dataset)
-    correct = sum(p == y for p, y in zip(all_preds, all_labels))
-    val_acc = correct / len(all_labels)
+    correct = sum(p == y for p, y in zip(all_preds, all_labels)) # Get the amount of correct predicted labels
+    val_acc = correct / len(all_labels) # Convert to 0-1
     val_f1 = f1_score(all_labels, all_preds, average="macro", zero_division=0)
 
     return val_loss, val_acc, val_f1, all_preds, all_labels
@@ -161,38 +161,38 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 
 # --- Main Training Loop ---
 
-def train(args: argparse.Namespace):
+def train(data_dir: Path, out_dir: Path, epochs: int, batch_size: int, lr: float, mlflow: bool, experiment_name: str, run_name: str):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    use_mlflow = check_mlflow(args.mlflow)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    use_mlflow = check_mlflow(mlflow)
 
     # TODO: Load train_loader and val_loader
     # Note: Make sure label -1 in labels.csv is mapped to index 20 for CrossEntropyLoss!
-    # Example: train_loader, val_loader = get_dataloaders(args.data_dir, args.batch_size)
+    # Example: train_loader, val_loader = get_dataloaders(data_dir, batch_size)
     train_loader = None
     val_loader = None
 
     # TODO: Initialize model
-    # Example: model = ScratchCNN(num_classes=NUM_CLASSES)
+    # Example: model = ScratchCNN()
     model = None
 
     model = model.to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     criterion = nn.CrossEntropyLoss()  # Applies softmax internally, so model outputs raw logits
 
-    # Setup MLflow run if active, otherwise use an empty context
+    # Setup MLflow run if available, otherwise use an empty context
     if use_mlflow:
-        mlflow.set_experiment(args.experiment_name)
-        run_context = mlflow.start_run(run_name=args.run_name)
+        mlflow.set_experiment(experiment_name)
+        run_context = mlflow.start_run(run_name=run_name)
     else:
         run_context = nullcontext()
 
     with run_context:
         if use_mlflow:
             mlflow.log_params({
-                "epochs": args.epochs,
-                "batch_size": args.batch_size,
-                "lr": args.lr,
+                "epochs": epochs,
+                "batch_size": batch_size,
+                "lr": lr,
                 "model": model.__class__.__name__,
             })
             mlflow.set_tags({
@@ -205,7 +205,7 @@ def train(args: argparse.Namespace):
         train_losses = []
         val_losses = []
 
-        for epoch in range(args.epochs):
+        for epoch in range(epochs):
             train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
             val_loss, val_acc, val_f1, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
 
@@ -213,7 +213,7 @@ def train(args: argparse.Namespace):
             val_losses.append(val_loss)
 
             print(
-                f"Epoch {epoch + 1}/{args.epochs} | "
+                f"Epoch {epoch + 1}/{epochs} | "
                 f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | "
                 f"Acc: {val_acc * 100:.2f}% | Macro-F1: {val_f1:.4f}"
             )
@@ -227,21 +227,30 @@ def train(args: argparse.Namespace):
             # Save best model weights
             if val_f1 > best_val_f1:
                 best_val_f1 = val_f1
-                best_model_path = args.out_dir / "best_model.pth"
+                best_model_path = out_dir / "best_model.pth"
                 torch.save(model.state_dict(), best_model_path)
                 if use_mlflow:
                     mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
 
         # Save plots locally and optionally upload to MLflow
-        save_plots(train_losses, val_losses, all_labels, all_preds, args.out_dir)
+        save_plots(train_losses, val_losses, all_labels, all_preds, out_dir)
         if use_mlflow:
-            mlflow.log_artifact(str(args.out_dir / "loss_curve.png"), artifact_path="plots")
-            mlflow.log_artifact(str(args.out_dir / "confusion_matrix.png"), artifact_path="plots")
+            mlflow.log_artifact(str(out_dir / "loss_curve.png"), artifact_path="plots")
+            mlflow.log_artifact(str(out_dir / "confusion_matrix.png"), artifact_path="plots")
 
 
 def main():
     args = parse_args()
-    train(args)
+    train(
+        data_dir=args.data_dir,
+        out_dir=args.out_dir,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        mlflow=args.mlflow,
+        experiment_name=args.experiment_name,
+        run_name=args.run_name
+    )
 
 
 if __name__ == "__main__":

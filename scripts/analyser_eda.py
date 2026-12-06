@@ -211,29 +211,6 @@ def audit_images(df: pd.DataFrame, workers: int = 8) -> pd.DataFrame:
     return clean_df.drop(columns=["ok", "error"])
 
 
-def save_contact_sheet(clean_df: pd.DataFrame, out_path: Path, samples_per_class: int = 2, cols: int = 5, thumb_size: int = 160) -> None:
-    sampled = pd.concat(
-        [g.sample(n=min(len(g), samples_per_class), random_state=42) for _, g in clean_df.groupby("label")]
-    ).sort_values("label")
-
-    rows = (len(sampled) + cols - 1) // cols
-    canvas = Image.new("RGB", (cols * thumb_size, rows * thumb_size), color=(30, 30, 30))
-    draw = ImageDraw.Draw(canvas)
-
-    for idx, row in enumerate(sampled.itertuples(index=False)):
-        with Image.open(row.path) as img:
-            img = ImageOps.exif_transpose(img).convert("RGB")
-            img.thumbnail((thumb_size, thumb_size))
-            x, y = (idx % cols) * thumb_size, (idx // cols) * thumb_size
-            canvas.paste(img, (x, y))
-            tag = "REJECT" if row.label == REJECT else f"{row.label}:{CLASSES[row.label]}"
-            draw.text((x + 4, y + 4), tag[:16], fill=(255, 255, 0))
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(out_path)
-    print(f"Saved contact sheet ({len(sampled)} images) -> {out_path}")
-
-
 # --- Stage 4: Unified Export ---
 
 def export_unified(clean_df: pd.DataFrame, out_dir: Path, only_reject: bool = False, workers: int = 8) -> None:
@@ -291,7 +268,6 @@ def run_analysis(
     clean_df = None
     if check_images:
         clean_df = audit_images(df, workers=workers)
-        save_contact_sheet(clean_df, out_path=out_dir / "contact_sheet.jpg")
 
     if unified_export:
         if clean_df is None:

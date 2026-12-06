@@ -1,1 +1,129 @@
 # Dataset + DataLoader
+
+
+# 1. get Detector Coordinates from csv and crop image to the box
+# 2. resize to 224x224 pixels for models with antialiasing with BICUBIC (functions in pic_preprocessing.py)
+# -> resize long side to 224, then pad to square 
+# 3. create Dataset class
+# -> merge labels to boxes .csv from detector
+# -> open image from folder
+# -> crop to box with margin
+# -> convert to Tensor
+# -> Normalize to [-1,1] for each colour channel
+# 4. create Data Loader with batch size 32
+
+
+#TODO: fill padding with the mean colour (NORM_MEAN * 255) instead of black -> 0 after normalisation
+#TODO: normalisation values
+# -> pretrained ResNet: ImageNet mean/std
+# -> scratch model mit eigenen Werten? 
+
+from PIL import Image
+import pandas as pd
+import torch
+from torchvision import transforms
+from torch.utils.data import DataLoader
+from pathlib import Path
+
+from src.pic_preprocessing import padding_resize, NORM_MEAN, NORM_STD, crop_box 
+
+
+#structure folder: 
+# data_folder 
+#   all the images.jpg
+#   labels.csv
+#   boxes.csv (optional, any name: path is given with det_boxes)
+
+
+class AnimalDataset(torch.utils.data.Dataset):
+
+    def __init__(self, data_folder, det_box_file=None):
+        """
+        Args:
+            data_folder (str or Path): folder with the images and labels.csv
+            det_box_file (str, optional): name of the csv with the detector boxes in data_folder
+            (columns: filename, x1, y1, x2, y2, Animal). 
+            Empty box (detector did not detect cat/dog) -> whole image is taken.
+        """
+        self.data_folder = Path(data_folder)
+        self.labels_df = pd.read_csv(self.data_folder / 'labels.csv')
+        self.used_detector = det_box_file is not None #TRUE if Detector was used and coordinates are there
+
+        #if detector was used on the pictures: add box coordinates to the table
+        if self.used_detector:
+            boxes_df = pd.read_csv(self.data_folder / det_box_file)
+
+            #how='left': keeps all images from labels.csv, so coordinates are added to df, labels are unchanged
+            #no box detected: writes NaN in x1, y1, x2, y2 (-> whole image is used later)
+            #TODO: remove Images without boxes? 
+            self.labels_df = pd.merge(self.labels_df, boxes_df, on='filename', how='left')
+        
+    def __getitem__(self, idx):
+        """Load, crop, resize and convert the image at position ``idx``.
+
+        Args:
+            idx (int): Row index in labels.csv.
+
+        Returns:
+            tuple:
+                - torch.Tensor: Image of shape (3, CROP_SIZE, CROP_SIZE),
+                  float values in [-1, 1].
+                - int: Class label as stored in labels.csv, in {-1, 0, ..., 19}
+                  (-1 = no target breed).
+        """
+
+        #get picture and label (at idx) from .csv
+        row = self.labels_df.iloc[idx]
+        filename = row['filename']
+        label = row['label']
+
+        img = Image.open(self.data_folder / filename).convert('RGB') #open picture at row idx, always 3 colour channels
+
+        #crop picture to detector box x1 -> x2 and y1 -> y2 
+        if not self.used_detector or pd.isna(row['x1']):    #either no detector used or no box found for this picture
+            crop_img = img #if no coordinates: take whole picture
+        else: 
+            crop_img = crop_box(img, (row['x1'] , row['y1'], row['x2'], row['y2']))
+
+        #resize to 224x224
+        resized_img = padding_resize(crop_img)
+
+        #toTensor
+        img_tensor = transforms.ToTensor() (resized_img) #transform to tensor
+
+        #normalisation to -1,1 
+        norm_tensor = transforms.Normalize(mean=NORM_MEAN, std=NORM_STD)(img_tensor)
+
+        return norm_tensor, label
+    
+    def __len__(self):
+        """Return the number of images in the dataset (= rows in labels.csv)."""
+        return len(self.labels_df)
+
+
+def get_dataloaders(data_folder, batch_size, det_box_file=None):
+    """Create the train and val DataLoader for training of our model.
+
+    Expects the folder structure created by build_dataset.py:
+        data_folder/
+            train/  images + labels.csv (+ det_box_file)
+            val/    images + labels.csv (+ det_box_file)
+
+    Args:
+        data_folder (str or Path): folder with the subfolders train/ and val/
+        batch_size (int): number of images per batch (we want 32)
+        det_box_file (str, optional): name of the csv with the detector boxes,
+            must have the same name in train/ and val/ (e.g. 'boxes.csv').
+            If None, the whole images are used.
+
+    Returns:
+        tuple: (train_loader, val_loader)
+            - train_loader: shuffled every epoch
+            - val_loader: fixed order
+            Each batch: images (batch_size, 3, 224, 224), labels (batch_size,) in {-1, 0, ..., 19}
+    """
+    train_data = AnimalDataset(Path(data_folder)/'train', det_box_file)
+    val_data = AnimalDataset(Path(data_folder)/'val', det_box_file)
+    train_loader = DataLoader(dataset=train_data, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(dataset=val_data, batch_size=batch_size, shuffle=False)
+    return train_loader, val_loader

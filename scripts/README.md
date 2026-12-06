@@ -23,6 +23,9 @@ python -m scripts.build_dataset --data-dir data/unified
 
 # 2. Verify the new dataset
 python -m scripts.analyser_eda --data-dir data/output/main/images --format csv --labels-csv data/output/main/train.csv --check-images
+
+# 3. Print Summary of metadata.csv
+python -m scripts.analyser_metadata --metadata-csv data/output/main/metadata.csv
 ```
 
 

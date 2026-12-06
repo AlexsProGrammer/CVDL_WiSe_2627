@@ -17,7 +17,8 @@
 
 
 #toDo: canlculate mean of pictures and fill padding with the mean
-# -> 
+# -> pretrained ResNet
+# -> scratch model mit eigenen Werten? 
 
 
 
@@ -116,6 +117,8 @@ class AnimalDataset(torch.utils.data.Dataset):
 
         path_to_pic = self.data_folder / filename
 
+        #Flavios Detector hier anwenden
+    
         resized_img = padding_resize(path_to_pic) #resize image to 224x224
         img_tensor = transforms.ToTensor() (resized_img) #transform to tensor
 

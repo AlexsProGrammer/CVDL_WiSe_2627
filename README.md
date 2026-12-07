@@ -1,5 +1,5 @@
 # CVDL_WiSe_2627
-LMU Praktikum CV&DL Group Project
+LMU Praktikum CV&DL Group Project 
 
 
 # Tools
@@ -77,3 +77,73 @@ cvdl_wise_2627/
 │       └── backbone.py        # Pretrained ResNet/ConvNeXt wrappers
 └── report/                    # Optional: unpacked LaTeX template for collaborative writing
 ```
+
+
+# Data Sources
+
+Oxford-IIIT Pet: 
+https://www.robots.ox.ac.uk/~vgg/data/pets/
+
+Stanford Dogs: 
+https://vision.stanford.edu/aditya86/ImageNetDogs/main.html
+
+Tsinghua Dogs: 
+https://cg.cs.tsinghua.edu.cn/ThuDogs/
+
+CatBreedsRefined-7k: 
+https://www.kaggle.com/datasets/doctrinek/catbreedsrefined-7k
+
+70 Dog Breeds-Image Data Set: 
+https://www.kaggle.com/datasets/gpiosenka/70-dog-breedsimage-data-set
+
+133 Dog breed image detection ViT: 
+https://www.kaggle.com/code/dima806/133-dog-breed-image-detection-vit
+
+Images.cv Dalmatian Image Classification Dataset: 
+https://images.cv/dataset/dalmatian-image-classification-dataset
+
+Images.cv German shepherd Image Classification Dataset: 
+https://images.cv/dataset/german-shepherd-image-classification-dataset
+
+Images.cv Rottweiler Image Classification Dataset: 
+https://images.cv/dataset/rottweiler-image-classification-dataset
+
+Images.cv Abyssinian Image Classification Dataset: 
+https://images.cv/dataset/abyssinian-image-classification-dataset
+
+Images.cv Bengal Image Classification Dataset: 
+https://images.cv/dataset/bengal-image-classification-dataset
+
+Images.cv Birman Image Classification Dataset: 
+https://images.cv/dataset/birman-image-classification-dataset
+
+Images.cv Bombay Image Classification Dataset: 
+https://images.cv/dataset/bombay-image-classification-dataset
+
+Images.cv British shorthair Image Classification Dataset: 
+https://images.cv/dataset/british-shorthair-image-classification-dataset
+
+Images.cv Maine coon Image Classification Dataset: 
+https://images.cv/dataset/maine-coon-image-classification-dataset
+
+Images.cv Ragdoll Image Classification Dataset: 
+https://images.cv/dataset/ragdoll-image-classification-dataset
+
+Images.cv Sphynx Image Classification Dataset: 
+https://images.cv/dataset/sphynx-image-classification-dataset
+
+Images.cv Persian Image Classification Dataset: 
+https://images.cv/dataset/persian-image-classification-dataset
+
+Images.cv Siamese Image Classification Dataset: 
+https://images.cv/dataset/siamese-image-classification-dataset
+
+
+MS COCO 2017: 
+https://cocodataset.org/#download
+
+Animals-10: 
+https://www.kaggle.com/datasets/alessiocorrado99/animals10
+
+ImageNet-Sketch: 
+https://github.com/HaohanWang/ImageNet-Sketch

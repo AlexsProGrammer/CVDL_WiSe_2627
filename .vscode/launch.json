@@ -1,0 +1,348 @@
+// ===================== USAGE =====================
+// VS Code launch configs for scripts/train.py (put this file in .vscode/launch.json)
+//
+// 1. Open "Run and Debug" in the left sidebar (play icon with a bug).
+// 2. Pick a config in the dropdown at the top:
+//      "Quick test (1 epoch, lenet)"  -> check that everything runs
+//      "Train: <model>"               -> train one model
+//      "Group A / B / C"              -> 3-4 models in parallel
+//      "ALL 10 models"                -> all models in parallel (needs a lot of VRAM)
+// 3. Press Ctrl+F5 (Run Without Debugging) - faster than F5 (debug mode).
+//    Every model gets its own terminal tab; output goes to runs/<model>.
+//
+// Settings = same as the baseline: 80 epochs, lr 1e-3, batch size 64.
+// --mlflow logs to the MLflow server if MLFLOW_TRACKING_URI is set in .env,
+// otherwise it only logs locally (see .env.example).
+// Data: data/output/main (with train/ and val/). Change it here if your path is different.
+// Parallel runs share one GPU: check VRAM with nvidia-smi (NVIDIA) before starting ALL 10.
+// ================================================
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Quick test (1 epoch, lenet)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "lenet",
+                "--epochs",
+                "1",
+                "--out-dir",
+                "runs/quick_test"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Train: mlp",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "mlp",
+                "--epochs",
+                "80",
+                "--out-dir",
+                "runs/mlp",
+                "--lr",
+                "1e-3",
+                "--batch-size",
+                "64",
+                "--run-name",
+                "mlp",
+                "--mlflow"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Train: lenet",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "lenet",
+                "--epochs",
+                "80",
+                "--out-dir",
+                "runs/lenet",
+                "--lr",
+                "1e-3",
+                "--batch-size",
+                "64",
+                "--run-name",
+                "lenet",
+                "--mlflow"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Train: alexnet",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "alexnet",
+                "--epochs",
+                "80",
+                "--out-dir",
+                "runs/alexnet",
+                "--lr",
+                "1e-3",
+                "--batch-size",
+                "64",
+                "--run-name",
+                "alexnet",
+                "--mlflow"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Train: resnet18",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "resnet18",
+                "--epochs",
+                "80",
+                "--out-dir",
+                "runs/resnet18",
+                "--lr",
+                "1e-3",
+                "--batch-size",
+                "64",
+                "--run-name",
+                "resnet18",
+                "--mlflow"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Train: resnet34",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "resnet34",
+                "--epochs",
+                "80",
+                "--out-dir",
+                "runs/resnet34",
+                "--lr",
+                "1e-3",
+                "--batch-size",
+                "64",
+                "--run-name",
+                "resnet34",
+                "--mlflow"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Train: preact_resnet18",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "preact_resnet18",
+                "--epochs",
+                "80",
+                "--out-dir",
+                "runs/preact_resnet18",
+                "--lr",
+                "1e-3",
+                "--batch-size",
+                "64",
+                "--run-name",
+                "preact_resnet18",
+                "--mlflow"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Train: preact_resnet34",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "preact_resnet34",
+                "--epochs",
+                "80",
+                "--out-dir",
+                "runs/preact_resnet34",
+                "--lr",
+                "1e-3",
+                "--batch-size",
+                "64",
+                "--run-name",
+                "preact_resnet34",
+                "--mlflow"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Train: efficientnet_b0",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "efficientnet_b0",
+                "--epochs",
+                "80",
+                "--out-dir",
+                "runs/efficientnet_b0",
+                "--lr",
+                "1e-3",
+                "--batch-size",
+                "64",
+                "--run-name",
+                "efficientnet_b0",
+                "--mlflow"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Train: convnext_atto",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "convnext_atto",
+                "--epochs",
+                "80",
+                "--out-dir",
+                "runs/convnext_atto",
+                "--lr",
+                "1e-3",
+                "--batch-size",
+                "64",
+                "--run-name",
+                "convnext_atto",
+                "--mlflow"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Train: convnext_tiny",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "convnext_tiny",
+                "--epochs",
+                "80",
+                "--out-dir",
+                "runs/convnext_tiny",
+                "--lr",
+                "1e-3",
+                "--batch-size",
+                "64",
+                "--run-name",
+                "convnext_tiny",
+                "--mlflow"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        }
+    ],
+    "compounds": [
+        {
+            "name": "Group A: mlp + lenet + alexnet",
+            "configurations": [
+                "Train: mlp",
+                "Train: lenet",
+                "Train: alexnet"
+            ],
+            "stopAll": false
+        },
+        {
+            "name": "Group B: resnet18/34 + preact_resnet18/34",
+            "configurations": [
+                "Train: resnet18",
+                "Train: resnet34",
+                "Train: preact_resnet18",
+                "Train: preact_resnet34"
+            ],
+            "stopAll": false
+        },
+        {
+            "name": "Group C: efficientnet_b0 + convnext_atto + convnext_tiny",
+            "configurations": [
+                "Train: efficientnet_b0",
+                "Train: convnext_atto",
+                "Train: convnext_tiny"
+            ],
+            "stopAll": false
+        },
+        {
+            "name": "ALL 10 models",
+            "configurations": [
+                "Train: mlp",
+                "Train: lenet",
+                "Train: alexnet",
+                "Train: resnet18",
+                "Train: resnet34",
+                "Train: preact_resnet18",
+                "Train: preact_resnet34",
+                "Train: efficientnet_b0",
+                "Train: convnext_atto",
+                "Train: convnext_tiny"
+            ],
+            "stopAll": false
+        }
+    ]
+}

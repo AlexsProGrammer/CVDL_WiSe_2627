@@ -124,6 +124,6 @@ def get_dataloaders(data_folder, batch_size, det_box_file=None):
     """
     train_data = AnimalDataset(Path(data_folder)/'train', det_box_file)
     val_data = AnimalDataset(Path(data_folder)/'val', det_box_file)
-    train_loader = DataLoader(dataset=train_data, batch_size=batch_size, shuffle=True)
+    train_loader = DataLoader(dataset=train_data, batch_size=batch_size, shuffle=True, num_workers=6, persistent_workers=True, pin_memory=True) # num_workers = Parallel Thread  |  persistent_workers = keeps worker threads between epochs alive  |  pin_memory = speical RAM section so GPU can copy through PCI files faster
     val_loader = DataLoader(dataset=val_data, batch_size=batch_size, shuffle=False)
     return train_loader, val_loader

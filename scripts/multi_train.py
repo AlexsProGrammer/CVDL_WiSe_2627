@@ -64,7 +64,8 @@ models_to_train = [
     },
     {
         "model": "convnext_tiny",
-        "run-name": "convnext_tiny_e80_b64_lr3_nd_v0"
+        "run-name": "convnext_tiny_e80_b48_lr3_nd_v0",
+        "batch-size": 48
     },
 ]
 

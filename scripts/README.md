@@ -8,6 +8,9 @@ python -m scripts.train --data-dir data/output/dataset_mini_v2 --model mlp --epo
 
 # 2. MLflow VPS mode (full run on dataset_v1; warns and falls back if .env/venv isn't ready)
 python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 20 --mlflow --run-name scratch_v0
+
+# 3. Multi Train
+python -m scripts.multi_train
 ```
 
 ---

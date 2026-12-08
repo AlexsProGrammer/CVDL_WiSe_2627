@@ -186,7 +186,7 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 
 # --- Main Training Loop ---
 
-def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str):
+def train(data_dir: Path, model_name: str, det_box_file: Path, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str):
     device = get_device() # cuda (NVIDIA) -> mps (Mac) -> cpu
     print(f"Device: {device}")
     out_dir.mkdir(parents=True, exist_ok=True)

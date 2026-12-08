@@ -2,6 +2,8 @@
 data/*
 val_official/
 weights/
+runs/
+mlruns/
 eda_output/
 *.pth
 *.pt

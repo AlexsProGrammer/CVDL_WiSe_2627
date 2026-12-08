@@ -62,7 +62,7 @@ MODELS = {
 
 # --data-dir (required): root dataset folder containing train/ and val/ subfolders
 # --model (required): which model to train, one of the names in MODELS
-# --det-box-file (optional): csv with detector boxes inside train/ and val/ (no flag = whole images)
+# --det-box-file (optional): csv file for detector boxes inside train/ and val/ (no flag = whole images)
 # --out-dir (optional): folder to save checkpoints, metrics, and plots locally
 # --epochs (optional): number of training epochs
 # --batch-size (optional): batch size
@@ -76,7 +76,7 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
-    parser.add_argument("--det-box-file", type=str, default=None, help="e.g. boxes.csv, same name in train/ and val/")
+    parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)

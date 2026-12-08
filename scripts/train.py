@@ -250,14 +250,15 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
                 best_val_f1 = val_f1
                 best_model_path = out_dir / "best_model.pth"
                 torch.save(model.state_dict(), best_model_path)
-                if use_mlflow:
-                    mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
 
         # Save plots locally and optionally upload to MLflow
         save_plots(train_losses, val_losses, all_labels, all_preds, out_dir)
         if use_mlflow:
+            print("\nUploading Data to MLFlow Server. Please wait ...")
             mlflow.log_artifact(str(out_dir / "loss_curve.png"), artifact_path="plots")
             mlflow.log_artifact(str(out_dir / "confusion_matrix.png"), artifact_path="plots")
+            # Save best model weights (only after epochs finished to not slow down training)
+            mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
 
 
 def main():

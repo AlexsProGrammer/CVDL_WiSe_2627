@@ -3,6 +3,7 @@ data/*
 val_official/
 weights/
 eda_output/
+runs/*
 *.pth
 *.pt
 *.onnx

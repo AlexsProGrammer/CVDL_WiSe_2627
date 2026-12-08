@@ -33,15 +33,36 @@ except ImportError:
     mlflow = None
 
 from inference import CLASSES
+from src.dataset import get_dataloaders
+from src.models import (NUM_CLASSES, get_device, to_training_labels,
+                        MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
+                        efficientnet_b0, convnext_atto, convnext_tiny)
 
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
 
-NUM_CLASSES = len(CLASSES) + 1  # 20 target breeds (0..19) + 1 reject class (20)
+# NUM_CLASSES (21 = 20 breeds + 1 reject class) and get_device() come from src/models/common.py,
+# so every file uses the same values.
+
+# All models that can be chosen with --model
+MODELS = {
+    "mlp": MLP,
+    "lenet": LeNet5,
+    "alexnet": AlexNet,
+    "resnet18": resnet18,
+    "resnet34": resnet34,
+    "preact_resnet18": preact_resnet18,
+    "preact_resnet34": preact_resnet34,
+    "efficientnet_b0": efficientnet_b0,
+    "convnext_atto": convnext_atto,
+    "convnext_tiny": convnext_tiny,
+}
 
 
 # --- CLI Flags ---
 
 # --data-dir (required): root dataset folder containing train/ and val/ subfolders
+# --model (required): which model to train, one of the names in MODELS
+# --det-box-file (optional): csv file for detector boxes inside train/ and val/ (no flag = whole images)
 # --out-dir (optional): folder to save checkpoints, metrics, and plots locally
 # --epochs (optional): number of training epochs
 # --batch-size (optional): batch size
@@ -54,6 +75,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
 
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
+    parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
+    parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -96,7 +119,8 @@ def train_one_epoch(model, train_loader, optimizer, criterion, device) -> float:
     total_loss = 0.0
 
     for images, labels in tqdm(train_loader, desc="Train", leave=False): # leave=False removes the progress bar (optional)
-        images = images.to(device) # 
+        labels = to_training_labels(labels) # official label -1 -> index 20, CrossEntropyLoss needs labels >= 0
+        images = images.to(device)
         labels = labels.to(device)
 
         optimizer.zero_grad()
@@ -118,6 +142,7 @@ def evaluate(model, val_loader, criterion, device) -> tuple[float, float, float,
 
     with torch.no_grad():
         for images, labels in tqdm(val_loader, desc="Val  ", leave=False):
+            labels = to_training_labels(labels) # official label -1 -> index 20
             images = images.to(device)
             labels = labels.to(device)
 
@@ -161,20 +186,15 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 
 # --- Main Training Loop ---
 
-def train(data_dir: Path, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str):
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str):
+    device = get_device() # cuda (NVIDIA) -> mps (Mac) -> cpu
+    print(f"Device: {device}")
     out_dir.mkdir(parents=True, exist_ok=True)
     use_mlflow = check_mlflow(enable_mlflow)
 
-    # TODO: Load train_loader and val_loader
-    # Note: Make sure label -1 in labels.csv is mapped to index 20 for CrossEntropyLoss!
-    # Example: train_loader, val_loader = get_dataloaders(data_dir, batch_size)
-    train_loader = None
-    val_loader = None
+    train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file)
 
-    # TODO: Initialize model
-    # Example: model = ScratchCNN()
-    model = None
+    model = MODELS[model_name]()
 
     model = model.to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
@@ -193,12 +213,13 @@ def train(data_dir: Path, out_dir: Path, epochs: int, batch_size: int, lr: float
                 "epochs": epochs,
                 "batch_size": batch_size,
                 "lr": lr,
-                "model": model.__class__.__name__,
+                "model": model_name,
+                "det_box_file": det_box_file or "none (whole images)",
             })
             mlflow.set_tags({
                 "git_commit": get_git_commit(),
                 "author": os.getenv("MLFLOW_TRACKING_USERNAME", "unknown"),
-                "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
+                "device": torch.cuda.get_device_name(0) if device.type == "cuda" else device.type,
             })
 
         best_val_f1 = 0.0
@@ -229,20 +250,23 @@ def train(data_dir: Path, out_dir: Path, epochs: int, batch_size: int, lr: float
                 best_val_f1 = val_f1
                 best_model_path = out_dir / "best_model.pth"
                 torch.save(model.state_dict(), best_model_path)
-                if use_mlflow:
-                    mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
 
         # Save plots locally and optionally upload to MLflow
         save_plots(train_losses, val_losses, all_labels, all_preds, out_dir)
         if use_mlflow:
+            print("\nUploading Data to MLFlow Server. Please wait ...")
             mlflow.log_artifact(str(out_dir / "loss_curve.png"), artifact_path="plots")
             mlflow.log_artifact(str(out_dir / "confusion_matrix.png"), artifact_path="plots")
+            # Save best model weights (only after epochs finished to not slow down training)
+            mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
 
 
 def main():
     args = parse_args()
     train(
         data_dir=args.data_dir,
+        model_name=args.model,
+        det_box_file=args.det_box_file,
         out_dir=args.out_dir,
         epochs=args.epochs,
         batch_size=args.batch_size,

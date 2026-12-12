@@ -175,14 +175,27 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
     plt.savefig(out_dir / "loss_curve.png", bbox_inches="tight")
     plt.close()
 
+    labels_names = CLASSES + ["REJECT"]
+    label_ids = list(range(NUM_CLASSES))
+
     # 2. Confusion matrix
     # visual grid (heatmap) comparing model predicted labels against the true labels
-    labels_names = CLASSES + ["REJECT"]
-    cm = confusion_matrix(y_true, y_pred, labels=list(range(NUM_CLASSES)))
+    cm = confusion_matrix(y_true, y_pred, labels=label_ids)
     fig, ax = plt.subplots(figsize=(10, 8))
     disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=labels_names)
     disp.plot(ax=ax, xticks_rotation=45, colorbar=False)
     fig.savefig(out_dir / "confusion_matrix.png", bbox_inches="tight")
+    plt.close(fig)
+    
+    # safe confusion matrix normalized from 0-1
+    # 1. Raw counts version
+    cm_norm = confusion_matrix(y_true, y_pred, labels=label_ids, normalize="true")
+    fig, ax = plt.subplots(figsize=(10, 8))
+    disp_norm = ConfusionMatrixDisplay(
+        confusion_matrix=cm_norm, display_labels=labels_names
+    )
+    disp_norm.plot(ax=ax, xticks_rotation=45, colorbar=False, values_format=".2f")
+    fig.savefig(out_dir / "confusion_matrix_normalized.png", bbox_inches="tight")
     plt.close(fig)
 
 
@@ -261,6 +274,7 @@ def train(data_dir: Path, model_name: str, det_box_file: Path, out_dir: Path, ep
             print("\nUploading Data to MLFlow Server. Please wait ...")
             mlflow.log_artifact(str(out_dir / "loss_curve.png"), artifact_path="plots")
             mlflow.log_artifact(str(out_dir / "confusion_matrix.png"), artifact_path="plots")
+            mlflow.log_artifact(str(out_dir / "confusion_matrix_normalized.png"), artifact_path="plots")
             # Save best model weights (only after epochs finished to not slow down training)
             mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
 

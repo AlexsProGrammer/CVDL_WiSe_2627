@@ -23,7 +23,7 @@ from contextlib import nullcontext
 import torch
 import torch.nn as nn
 import matplotlib.pyplot as plt
-from sklearn.metrics import f1_score, confusion_matrix, ConfusionMatrixDisplay
+from sklearn.metrics import f1_score, recall_score, precision_score, confusion_matrix, ConfusionMatrixDisplay
 from tqdm import tqdm
 from dotenv import load_dotenv
 
@@ -158,8 +158,10 @@ def evaluate(model, val_loader, criterion, device) -> tuple[float, float, float,
     correct = sum(p == y for p, y in zip(all_preds, all_labels)) # Get the amount of correct predicted labels
     val_acc = correct / len(all_labels) # Convert to 0-1
     val_f1 = f1_score(all_labels, all_preds, average="macro", zero_division=0)
+    val_recall = recall_score(all_labels, all_preds, average="macro", zero_division=0)
+    val_precision = precision_score(all_labels, all_preds, average="macro", zero_division=0)
 
-    return val_loss, val_acc, val_f1, all_preds, all_labels
+    return val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels
 
 
 def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
@@ -228,7 +230,7 @@ def train(data_dir: Path, model_name: str, det_box_file: Path, out_dir: Path, ep
 
         for epoch in range(epochs):
             train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
-            val_loss, val_acc, val_f1, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
+            val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
 
             train_losses.append(train_loss)
             val_losses.append(val_loss)
@@ -236,12 +238,14 @@ def train(data_dir: Path, model_name: str, det_box_file: Path, out_dir: Path, ep
             print(
                 f"Epoch {epoch + 1}/{epochs} | "
                 f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | "
-                f"Acc: {val_acc * 100:.2f}% | Macro-F1: {val_f1:.4f}"
+                f"Acc: {val_acc * 100:.2f}% | Macro-F1: {val_f1:.4f} | "
+                f"Macro-Revall: {val_recall} | Macro-Precision: {val_precision}"
             )
 
             if use_mlflow:
                 mlflow.log_metrics(
-                    {"train_loss": train_loss, "val_loss": val_loss, "val_acc": val_acc, "val_f1": val_f1},
+                    {"train_loss": train_loss, "val_loss": val_loss, "val_acc": val_acc, 
+                     "val_f1": val_f1, "val_recall": val_recall, "val_precision": val_precision},
                     step=epoch,
                 )
 

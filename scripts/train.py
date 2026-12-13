@@ -33,6 +33,8 @@ except ImportError:
     mlflow = None
 
 from inference import CLASSES
+from src.utils import load_imgs_from_path_in_array
+from src.Computer_vision_YOLO import detect_animals, crop_and_organize, save_boxes
 from src.dataset import get_dataloaders
 from src.models import (NUM_CLASSES, get_device, to_training_labels,
                         MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
@@ -62,7 +64,8 @@ MODELS = {
 
 # --data-dir (required): root dataset folder containing train/ and val/ subfolders
 # --model (required): which model to train, one of the names in MODELS
-# --det-box-file (optional): csv file for detector boxes inside train/ and val/ (no flag = whole images)
+# --use-detector (optional): run detector, creates det-box-file in train and val subfolder (REQUIRES: --det-box-file file name)
+# --det-box-file (optional): csv filename for detector boxes inside train/ and val/ (no flag = whole images)
 # --out-dir (optional): folder to save checkpoints, metrics, and plots locally
 # --epochs (optional): number of training epochs
 # --batch-size (optional): batch size
@@ -76,6 +79,7 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
+    parser.add_argument("--use-detector", action="store_true", help="Enable Detector, creates det-box-file csv")
     parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
     parser.add_argument("--epochs", type=int, default=15)
@@ -201,12 +205,24 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 
 # --- Main Training Loop ---
 
-def train(data_dir: Path, model_name: str, det_box_file: Path, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str):
+def train(data_dir: Path, model_name: str, det_box_file: Path, use_detector: bool, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str):
     device = get_device() # cuda (NVIDIA) -> mps (Mac) -> cpu
     print(f"Device: {device}")
     out_dir.mkdir(parents=True, exist_ok=True)
     use_mlflow = check_mlflow(enable_mlflow)
-
+    
+    # Detector
+    if use_detector and not det_box_file:
+        printf("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
+        use_detector = False
+        
+    if use_detector:
+        for subdir in ["train", "val"]:
+            imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
+            detected_boxes_list = detect_animals(imgs_arr, device, 1)
+            sorted_boxes = crop_and_organize(detected_boxes_list)
+            save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
+    
     train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file)
 
     model = MODELS[model_name]()
@@ -285,6 +301,7 @@ def main():
         data_dir=args.data_dir,
         model_name=args.model,
         det_box_file=args.det_box_file,
+        use_detector=args.use_detector,
         out_dir=args.out_dir,
         epochs=args.epochs,
         batch_size=args.batch_size,

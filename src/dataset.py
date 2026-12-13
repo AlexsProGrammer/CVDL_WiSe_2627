@@ -55,7 +55,7 @@ class AnimalDataset(torch.utils.data.Dataset):
 
             #how='left': keeps all images from labels.csv, so coordinates are added to df, labels are unchanged
             #no box detected: writes NaN in x1, y1, x2, y2 (-> whole image is used later)
-            #TODO: remove Images without boxes? 
+            #TODO: remove Images without boxes? - No not for Training, cause we want to train on -1 images as well
             self.labels_df = pd.merge(self.labels_df, boxes_df, on='filename', how='left')
         
     def __getitem__(self, idx):

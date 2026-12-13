@@ -5,6 +5,7 @@ weights/
 runs/
 mlruns/
 eda_output/
+runs/*
 *.pth
 *.pt
 *.onnx
@@ -14,6 +15,7 @@ eda_output/
 
 # Temp scirpts
 scripts/analyser_unified.py
+scripts/duplicate_check.py
 
 
 # ---

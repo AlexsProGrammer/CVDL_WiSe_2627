@@ -55,7 +55,7 @@ class AnimalDataset(torch.utils.data.Dataset):
 
             #how='left': keeps all images from labels.csv, so coordinates are added to df, labels are unchanged
             #no box detected: writes NaN in x1, y1, x2, y2 (-> whole image is used later)
-            #TODO: remove Images without boxes? 
+            #TODO: remove Images without boxes? - No not for Training, cause we want to train on -1 images as well
             self.labels_df = pd.merge(self.labels_df, boxes_df, on='filename', how='left')
         
     def __getitem__(self, idx):
@@ -128,11 +128,12 @@ def get_dataloaders(data_folder, batch_size, det_box_file=None, seed=None):
     train_data = AnimalDataset(Path(data_folder)/'train', det_box_file)
     val_data = AnimalDataset(Path(data_folder)/'val', det_box_file)
     # own random generator for the shuffling, so the image order only depends on the seed
+    # (also seeds the 6 worker threads, so loading stays reproducible with num_workers > 0)
     shuffle_generator = None
     if seed is not None:
         shuffle_generator = torch.Generator()
         shuffle_generator.manual_seed(seed)
 
-    train_loader = DataLoader(dataset=train_data, batch_size=batch_size, shuffle=True, generator=shuffle_generator)
+    train_loader = DataLoader(dataset=train_data, batch_size=batch_size, shuffle=True, generator=shuffle_generator, num_workers=6, persistent_workers=True, pin_memory=True) # num_workers = Parallel Thread  |  persistent_workers = keeps worker threads between epochs alive  |  pin_memory = speical RAM section so GPU can copy through PCI files faster
     val_loader = DataLoader(dataset=val_data, batch_size=batch_size, shuffle=False)
     return train_loader, val_loader

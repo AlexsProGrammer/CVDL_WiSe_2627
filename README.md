@@ -97,7 +97,7 @@ https://www.kaggle.com/datasets/doctrinek/catbreedsrefined-7k
 https://www.kaggle.com/datasets/gpiosenka/70-dog-breedsimage-data-set
 
 133 Dog breed image detection ViT: 
-https://www.kaggle.com/code/dima806/133-dog-breed-image-detection-vit
+https://s3-us-west-1.amazonaws.com/udacity-aind/dog-project/dogImages.zip
 
 Images.cv Dalmatian Image Classification Dataset: 
 https://images.cv/dataset/dalmatian-image-classification-dataset

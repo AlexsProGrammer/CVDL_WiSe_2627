@@ -11,6 +11,7 @@
 //    Every model gets its own terminal tab; output goes to runs/<model>.
 //
 // Settings = same as the baseline: 80 epochs, lr 1e-3, batch size 64.
+// Seeds: add "--seeds", "0", "1", "2" to the args to train a model 3 times (median in runs/<model>/seed_summary.csv).
 // --mlflow logs to the MLflow server if MLFLOW_TRACKING_URI is set in .env,
 // otherwise it only logs locally (see .env.example).
 // Data: data/output/main (with train/ and val/). Change it here if your path is different.
@@ -34,6 +35,28 @@
                 "1",
                 "--out-dir",
                 "runs/quick_test"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Quick seed test (1 epoch, lenet, 2 seeds)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "scripts.train",
+            "cwd": "${workspaceFolder}",
+            "args": [
+                "--data-dir",
+                "data/output/main",
+                "--model",
+                "lenet",
+                "--epochs",
+                "1",
+                "--seeds",
+                "0",
+                "1",
+                "--out-dir",
+                "runs/quick_seed_test"
             ],
             "console": "integratedTerminal",
             "justMyCode": true

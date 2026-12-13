@@ -101,7 +101,7 @@ class AnimalDataset(torch.utils.data.Dataset):
         return len(self.labels_df)
 
 
-def get_dataloaders(data_folder, batch_size, det_box_file=None):
+def get_dataloaders(data_folder, batch_size, det_box_file=None, seed=None):
     """Create the train and val DataLoader for training of our model.
 
     Expects the folder structure created by build_dataset.py:
@@ -115,6 +115,9 @@ def get_dataloaders(data_folder, batch_size, det_box_file=None):
         det_box_file (str, optional): name of the csv with the detector boxes,
             must have the same name in train/ and val/ (e.g. 'boxes.csv').
             If None, the whole images are used.
+        seed (int, optional): seed for the shuffling of the train loader.
+            Same seed -> same order of the images in every epoch -> reproducible runs.
+            If None, the order is random every time.
 
     Returns:
         tuple: (train_loader, val_loader)
@@ -124,6 +127,12 @@ def get_dataloaders(data_folder, batch_size, det_box_file=None):
     """
     train_data = AnimalDataset(Path(data_folder)/'train', det_box_file)
     val_data = AnimalDataset(Path(data_folder)/'val', det_box_file)
-    train_loader = DataLoader(dataset=train_data, batch_size=batch_size, shuffle=True)
+    # own random generator for the shuffling, so the image order only depends on the seed
+    shuffle_generator = None
+    if seed is not None:
+        shuffle_generator = torch.Generator()
+        shuffle_generator.manual_seed(seed)
+
+    train_loader = DataLoader(dataset=train_data, batch_size=batch_size, shuffle=True, generator=shuffle_generator)
     val_loader = DataLoader(dataset=val_data, batch_size=batch_size, shuffle=False)
     return train_loader, val_loader

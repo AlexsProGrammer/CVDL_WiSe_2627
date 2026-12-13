@@ -23,7 +23,7 @@ from contextlib import nullcontext
 import torch
 import torch.nn as nn
 import matplotlib.pyplot as plt
-from sklearn.metrics import f1_score, confusion_matrix, ConfusionMatrixDisplay
+from sklearn.metrics import f1_score, recall_score, precision_score, confusion_matrix, ConfusionMatrixDisplay
 from tqdm import tqdm
 from dotenv import load_dotenv
 
@@ -33,6 +33,8 @@ except ImportError:
     mlflow = None
 
 from inference import CLASSES
+from src.utils import load_imgs_from_path_in_array
+from src.Computer_vision_YOLO import detect_animals, crop_and_organize, save_boxes
 from src.dataset import get_dataloaders
 from src.models import (NUM_CLASSES, get_device, to_training_labels,
                         MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
@@ -62,7 +64,8 @@ MODELS = {
 
 # --data-dir (required): root dataset folder containing train/ and val/ subfolders
 # --model (required): which model to train, one of the names in MODELS
-# --det-box-file (optional): csv file for detector boxes inside train/ and val/ (no flag = whole images)
+# --use-detector (optional): run detector, creates det-box-file in train and val subfolder (REQUIRES: --det-box-file file name)
+# --det-box-file (optional): csv filename for detector boxes inside train/ and val/ (no flag = whole images)
 # --out-dir (optional): folder to save checkpoints, metrics, and plots locally
 # --epochs (optional): number of training epochs
 # --batch-size (optional): batch size
@@ -76,6 +79,7 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
+    parser.add_argument("--use-detector", action="store_true", help="Enable Detector, creates det-box-file csv")
     parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
     parser.add_argument("--epochs", type=int, default=15)
@@ -158,8 +162,10 @@ def evaluate(model, val_loader, criterion, device) -> tuple[float, float, float,
     correct = sum(p == y for p, y in zip(all_preds, all_labels)) # Get the amount of correct predicted labels
     val_acc = correct / len(all_labels) # Convert to 0-1
     val_f1 = f1_score(all_labels, all_preds, average="macro", zero_division=0)
+    val_recall = recall_score(all_labels, all_preds, average="macro", zero_division=0)
+    val_precision = precision_score(all_labels, all_preds, average="macro", zero_division=0)
 
-    return val_loss, val_acc, val_f1, all_preds, all_labels
+    return val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels
 
 
 def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
@@ -173,25 +179,50 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
     plt.savefig(out_dir / "loss_curve.png", bbox_inches="tight")
     plt.close()
 
+    labels_names = CLASSES + ["REJECT"]
+    label_ids = list(range(NUM_CLASSES))
+
     # 2. Confusion matrix
     # visual grid (heatmap) comparing model predicted labels against the true labels
-    labels_names = CLASSES + ["REJECT"]
-    cm = confusion_matrix(y_true, y_pred, labels=list(range(NUM_CLASSES)))
+    cm = confusion_matrix(y_true, y_pred, labels=label_ids)
     fig, ax = plt.subplots(figsize=(10, 8))
     disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=labels_names)
     disp.plot(ax=ax, xticks_rotation=45, colorbar=False)
     fig.savefig(out_dir / "confusion_matrix.png", bbox_inches="tight")
     plt.close(fig)
+    
+    # safe confusion matrix normalized from 0-1
+    # 1. Raw counts version
+    cm_norm = confusion_matrix(y_true, y_pred, labels=label_ids, normalize="true")
+    fig, ax = plt.subplots(figsize=(10, 8))
+    disp_norm = ConfusionMatrixDisplay(
+        confusion_matrix=cm_norm, display_labels=labels_names
+    )
+    disp_norm.plot(ax=ax, xticks_rotation=45, colorbar=False, values_format=".2f")
+    fig.savefig(out_dir / "confusion_matrix_normalized.png", bbox_inches="tight")
+    plt.close(fig)
 
 
 # --- Main Training Loop ---
 
-def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str):
+def train(data_dir: Path, model_name: str, det_box_file: Path, use_detector: bool, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str):
     device = get_device() # cuda (NVIDIA) -> mps (Mac) -> cpu
     print(f"Device: {device}")
     out_dir.mkdir(parents=True, exist_ok=True)
     use_mlflow = check_mlflow(enable_mlflow)
-
+    
+    # Detector
+    if use_detector and not det_box_file:
+        printf("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
+        use_detector = False
+        
+    if use_detector:
+        for subdir in ["train", "val"]:
+            imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
+            detected_boxes_list = detect_animals(imgs_arr, device, 1)
+            sorted_boxes = crop_and_organize(detected_boxes_list)
+            save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
+    
     train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file)
 
     model = MODELS[model_name]()
@@ -228,7 +259,7 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
 
         for epoch in range(epochs):
             train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
-            val_loss, val_acc, val_f1, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
+            val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
 
             train_losses.append(train_loss)
             val_losses.append(val_loss)
@@ -236,12 +267,14 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
             print(
                 f"Epoch {epoch + 1}/{epochs} | "
                 f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | "
-                f"Acc: {val_acc * 100:.2f}% | Macro-F1: {val_f1:.4f}"
+                f"Acc: {val_acc * 100:.2f}% | Macro-F1: {val_f1:.4f} | "
+                f"Macro-Revall: {val_recall} | Macro-Precision: {val_precision}"
             )
 
             if use_mlflow:
                 mlflow.log_metrics(
-                    {"train_loss": train_loss, "val_loss": val_loss, "val_acc": val_acc, "val_f1": val_f1},
+                    {"train_loss": train_loss, "val_loss": val_loss, "val_acc": val_acc, 
+                     "val_f1": val_f1, "val_recall": val_recall, "val_precision": val_precision},
                     step=epoch,
                 )
 
@@ -257,6 +290,7 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
             print("\nUploading Data to MLFlow Server. Please wait ...")
             mlflow.log_artifact(str(out_dir / "loss_curve.png"), artifact_path="plots")
             mlflow.log_artifact(str(out_dir / "confusion_matrix.png"), artifact_path="plots")
+            mlflow.log_artifact(str(out_dir / "confusion_matrix_normalized.png"), artifact_path="plots")
             # Save best model weights (only after epochs finished to not slow down training)
             mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
 
@@ -267,6 +301,7 @@ def main():
         data_dir=args.data_dir,
         model_name=args.model,
         det_box_file=args.det_box_file,
+        use_detector=args.use_detector,
         out_dir=args.out_dir,
         epochs=args.epochs,
         batch_size=args.batch_size,

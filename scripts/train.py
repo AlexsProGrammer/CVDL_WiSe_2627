@@ -217,11 +217,13 @@ def train(data_dir: Path, model_name: str, det_box_file: Path, use_detector: boo
         use_detector = False
         
     if use_detector:
+        print("Running all images through detector. Please wait ...")
         for subdir in ["train", "val"]:
             imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
             detected_boxes_list = detect_animals(imgs_arr, device, 1)
             sorted_boxes = crop_and_organize(detected_boxes_list)
             save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
+        print(f"Done, created {det_box_file}.")
     
     train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file)
 

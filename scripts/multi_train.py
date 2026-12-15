@@ -163,18 +163,19 @@ def run_multi_train(run_slurm: bool = False):
             print(f"In item {idx} model key is missing")
             continue
         run["model"] = item.get("model")
+        run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"))
+
         
         run["data-dir"]  = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
-        run["out-dir"] = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / item.get("run-name"))
+        run["out-dir"] = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / run.get("run-name"))
     
         run["epochs"] = item.get("epochs") if item.get("epochs") else default_epochs
         run["batch-size"] = item.get("batch-size") if item.get("batch-size") else default_batch_size
         run["lr"] = item.get("lr") if item.get("lr") else default_lr
                 
         run["det-box-file"] = None if not use_det_box_file else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
-        run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"))
         
-        print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {item.get("run-name")} | Epochs: {run.get("epochs")} | Batch-Size: {run.get("batch-size")} | Learning-Rate: {run.get("lr")}\n")
+        print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {run.get("run-name")} | Epochs: {run.get("epochs")} | Batch-Size: {run.get("batch-size")} | Learning-Rate: {run.get("lr")}\n")
         run["seeds"] = item.get("seeds") if item.get("seeds") else default_seeds
         
         # If the data-dir is custom set run detector again with enable_detector is set

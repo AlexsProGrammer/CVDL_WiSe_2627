@@ -2,8 +2,16 @@
 
 import statistics
 from pathlib import Path
+import argparse
+import subprocess
 
-from scripts.train import train
+from src.models import get_device
+from scripts.train import train, run_detector
+
+# Resolve paths reliably regardless of where you run multi_train.py from
+SCRIPT_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SCRIPT_DIR.parent
+JOB_SCRIPT = SCRIPT_DIR / "train_job.sh"
 
 
 out_dir_folder = Path("runs")
@@ -13,10 +21,11 @@ use_det_box_fils = False
 default_det_box_file = Path("boxes.csv")
 
 enable_mlflow = True
+enable_detector = True
 
 experiment_name = "breed-classification"
 default_epochs = 80
-default_batch_size = 64
+default_batch_size = 32
 default_lr = 1e-3
 # Every model is trained once per seed; models are compared by the median (see scripts/README.md -> Seeds).
 # Everyone uses the same seeds so the comparison is fair. Can be overwritten per model with "seeds": [...]
@@ -32,7 +41,9 @@ models_to_train = [
         # "lr": 1e-4,
         # "epochs": 25,
         # "batch-size": 64,
+        # "use-detector": False      # Never set detector here, only enable it globaly above with enable_detector
         # "det-box-file": boxes.csv
+        # "seeds": [0, 1, 2]
     },
     {
         "model": "lenet",
@@ -69,47 +80,114 @@ models_to_train = [
     {
         "model": "convnext_tiny",
         "run-name": "convnext_tiny_e80_b48_lr3_nd_v0",
-        "batch-size": 48
     },
 ]
 
 
-def run_multi_train():
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Train Breed Classifier")
+
+    parser.add_argument("--run-slurm", action="store_true", help="Run as slurm scirpt for LMU CIP")
+    
+
+def create_slurm_job(run):
+    seeds_str = " ".join(map(str, run.get("seeds")))
+    print(f"Run in Slurm Mode. Seeds {seeds_str} are all run after each other")
+    
+    # 1. Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
+    cli_args = []
+    for key, val in run.items():
+        cli_args.extend([f"--{key}", str(val)])
+
+    # 2. Build command cleanly without empty strings ""
+    cmd = ["sbatch", "--parsable", str(JOB_SCRIPT)]
+    if enable_mlflow:
+        cmd.append("--mlflow")
+    cmd.extend(cli_args)
+
+    # 3. Run with cwd=PROJECT_ROOT so $SLURM_SUBMIT_DIR and runs/logs always point to root/
+    res = subprocess.run(
+        cmd,
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return res.stdout.strip()  # --parsable returns ONLY the clean numeric ID (e.g., "123456")
+
+
+def create_detector_csv(data_dir: Path, det_box_file: Path):
+    # If detector is set create boxes.csv
+    if enable_detector and not det_box_file:
+        print("[Warning] enable_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
+        enable_detector = False
+
+    if enable_detector:
+        run_detector(data_dir, det_box_file, get_device())
+
+
+
+def run_multi_train(run_slurm: bool = False):
+    if run_slurm and len(models_to_train) > 10:
+        print("[ERROR]: Cant run more than 10 ")
+    job_ids = []
+
+    (PROJECT_ROOT / "runs" / "logs").mkdir(parents=True, exist_ok=True)
+    
+    # Create detector csv once at the start
+    create_detector_csv(default_dataset_dir, default_det_box_file)
+    
     for idx, item in enumerate(models_to_train):
+        run = {}
         # Check if all fields are set that are required
         if not item.get("model") or (enable_mlflow and not item.get("run-name")):
             print(f"In item {idx} model key " + ("or run-name" if enable_mlflow else "") + "is missing")
             continue
         
-        data_dir = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
-        out_dir = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / item.get("run-name"))
+        run.get("data-dir")  = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
+        run.get("out-dir") = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / item.get("run-name"))
     
-        epochs = item.get("epochs") if item.get("epochs") else default_epochs
-        batch_size = item.get("batch-size") if item.get("batch-size") else default_batch_size
-        lr = item.get("lr") if item.get("lr") else default_lr
+        run.get("epochs") = item.get("epochs") if item.get("epochs") else default_epochs
+        run.get("batch-size") = item.get("batch-size") if item.get("batch-size") else default_batch_size
+        run.get("lr") = item.get("lr") if item.get("lr") else default_lr
                 
-        det_box_file = None if not use_det_box_fils else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
+        run.get("det-box-file") = None if not use_det_box_fils else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
+        run.get("run-name") = item.get("run-name")
         
-        print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {item.get("run-name")} | Epochs: {epochs} | Batch-Size: {batch_size} | Learning-Rate: {lr}\n")
-        seeds = item.get("seeds") if item.get("seeds") else default_seeds
+        print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {item.get("run-name")} | Epochs: {run.get("epochs")} | Batch-Size: {run.get("batch-size")} | Learning-Rate: {run.get("lr")}\n")
+        run.get("seeds") = item.get("seeds") if item.get("seeds") else default_seeds
+        
+        # If the data-dir is custom set run detector again with enable_detector is set
+        if item.get("data-dir") and enable_detector:
+            create_detector_csv(run.get("data-dir") , run.get("det-box-file"))
 
-        results = []
-        for seed in seeds:
-            print(f"--- Seed {seed} ---")
-            result = train(data_dir, item.get("model"), det_box_file, out_dir / f"seed_{seed}", epochs, batch_size, lr, enable_mlflow, experiment_name, f"{item.get('run-name')}_seed{seed}", seed)
-            results.append(result)
+        # Run with Slurm on LMU CIP
+        if run_slurm:            
+            job_id = create_slurm_job(run)
+            job_ids.append(job_id)
+            print(f"Queued {item.get('run-name')} -> Slurm Job ID: {job_id}")
+        else: # OR Run Localy
+            results = []
+            for seed in run.get("seeds"):
+                print(f"--- Seed {seed} ---")
+                result = train(data_dir=run.get("data-dir") , model_name=run.get("model"), det_box_file=run.get("det-box-file"), out_dir=run.get("out-dir") / f"s_{seed}", epochs=run.get("epochs"), batch_size=run.get("batch-size"), lr=run.get("lr"), enable_mlflow=enable_mlflow, experiment_name=experiment_name, run_name=f"{run.get('run-name')}_s{seed}", seed=seed)
+                results.append(result)
 
-        acc_scores = [r["best_val_acc"] for r in results]
-        f1_scores = [r["best_val_f1"] for r in results]
-        print(f"Model {item.get('model')}: Median Acc {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1 {statistics.median(f1_scores):.4f} ({len(seeds)} seeds)")
+            acc_scores = [r["best_val_acc"] for r in results]
+            f1_scores = [r["best_val_f1"] for r in results]
+            print(f"Model {item.get('model')}: Median Acc {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1 {statistics.median(f1_scores):.4f} ({len(run.get("seeds"))} seeds)")
 
+    if run_slurm:
+        print("All submitted Job IDs:", job_ids)
 
 
 
 
 
 def main():
-    run_multi_train()
+    args = parse_args()
+    
+    run_multi_train(run_slurm=args.run_slurm)
 
 
 if __name__ == "__main__":

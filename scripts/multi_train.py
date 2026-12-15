@@ -1,5 +1,6 @@
 # Run the training loop multiple times with different models or different parameters
 
+import statistics
 from pathlib import Path
 
 from scripts.train import train
@@ -17,6 +18,9 @@ experiment_name = "breed-classification"
 default_epochs = 80
 default_batch_size = 64
 default_lr = 1e-3
+# Every model is trained once per seed; models are compared by the median (see scripts/README.md -> Seeds).
+# Everyone uses the same seeds so the comparison is fair. Can be overwritten per model with "seeds": [...]
+default_seeds = [0, 1, 2]
 
 # Edit Vars and the models you want to run
 models_to_train = [
@@ -87,7 +91,17 @@ def run_multi_train():
         det_box_file = None if not use_det_box_fils else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
         
         print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {item.get("run-name")} | Epochs: {epochs} | Batch-Size: {batch_size} | Learning-Rate: {lr}\n")
-        train(data_dir, item.get("model"), det_box_file, out_dir, epochs, batch_size, lr, enable_mlflow, experiment_name, item.get("run-name"))
+        seeds = item.get("seeds") if item.get("seeds") else default_seeds
+
+        results = []
+        for seed in seeds:
+            print(f"--- Seed {seed} ---")
+            result = train(data_dir, item.get("model"), det_box_file, out_dir / f"seed_{seed}", epochs, batch_size, lr, enable_mlflow, experiment_name, f"{item.get('run-name')}_seed{seed}", seed)
+            results.append(result)
+
+        acc_scores = [r["best_val_acc"] for r in results]
+        f1_scores = [r["best_val_f1"] for r in results]
+        print(f"Model {item.get('model')}: Median Acc {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1 {statistics.median(f1_scores):.4f} ({len(seeds)} seeds)")
 
 
 

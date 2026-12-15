@@ -16,6 +16,27 @@ python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 2
 python -m scripts.multi_train
 ```
 
+### Seeds (for fair model comparison)
+
+Every training run has random parts: weight initialisation, shuffling of the images, dropout (and augmentation later).
+So the same model with the same settings gives a slightly different result every time.
+A difference of ~0.5% between two models can just be this noise.
+
+With `--seeds` you fix this randomness and train the same model several times:
+
+```bash
+# 3. Train one model with 3 seeds (= 3 runs), then compare models by the MEDIAN
+python -m scripts.train --data-dir data/output/main --model resnet18 --epochs 80 --lr 1e-3 --batch-size 64 --seeds 0 1 2 --out-dir runs/resnet18
+```
+
+- The seed is just a fixed number you choose (not random). Same seed = same result again (reproducible).
+- No `--seeds` flag = only seed 0 (old behaviour, but now reproducible).
+- Output: one folder per seed (`runs/resnet18/seed_0/`, `seed_1/`, ...) + `runs/resnet18/seed_summary.csv` with the best epoch, Acc and Macro-F1 of every seed. The median and the range over the seeds are printed at the end.
+- MLflow: every seed is its own run, named `<run-name>_seed<X>`.
+- **Rule: everyone uses the same seeds (`--seeds 0 1 2`)** so the comparison between models is fair.
+- If the difference between two models is smaller than the range between seeds, it is probably not a real improvement.
+- Quick check that it works: VS Code config "Quick seed test (1 epoch, lenet, 2 seeds)".
+
 ---
 
 ## Analyser EDA

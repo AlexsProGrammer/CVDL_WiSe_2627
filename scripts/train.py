@@ -13,13 +13,24 @@
 #   5.4. Send metrics also to mlflow
 #   5.5. Save best model weights by comparing f1 scores
 #   5.6. Save plots from loss & confusion matrix locally and in mlflow
+#   6. Repeat 1-5 for every seed in --seeds and save the median over all seeds in seed_summary.csv
+
+# Usage:
+#   python -m scripts.train --data-dir data/output/main --model resnet18 --epochs 80 --lr 1e-3 --batch-size 64 --seeds 0 1 2 --out-dir runs/resnet18
+#   -> trains resnet18 3 times (seed 0, 1, 2), results in runs/resnet18/seed_<X>/ and runs/resnet18/seed_summary.csv
+#   Compare models by the MEDIAN over the seeds, and everyone uses the same seeds (0 1 2).
+#   More info: scripts/README.md -> "Seeds"
 
 import os
+import random
 import argparse
 import subprocess
+import statistics
 from pathlib import Path
 from contextlib import nullcontext
 
+import numpy as np
+import pandas as pd
 import torch
 import torch.nn as nn
 import matplotlib.pyplot as plt
@@ -73,6 +84,7 @@ MODELS = {
 # --mlflow (optional): enable MLflow tracking (falls back to normal mode with warning if unconfigured)
 # --experiment-name (optional): MLflow experiment name
 # --run-name (optional): MLflow run name
+# --seeds (optional): one or more seeds, e.g. --seeds 0 1 2 -> the model is trained once per seed
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
@@ -85,6 +97,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-4)
+    # Default is one seed (0): same behaviour as before, but now reproducible.
+    # For a fair model comparison use several seeds and compare the median.
+    parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="e.g. --seeds 0 1 2")
 
     # MLflow flags
     parser.add_argument("--mlflow", action="store_true", help="Enable MLflow tracking")
@@ -95,6 +110,19 @@ def parse_args() -> argparse.Namespace:
 
 
 # --- Helpers ---
+
+def set_seed(seed: int):
+    # Every random thing in training gets the same seed:
+    # weight initialisation, dropout, shuffling (python, numpy and torch random number generators).
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)          # CPU (and MPS)
+    torch.cuda.manual_seed_all(seed) # all NVIDIA GPUs (does nothing without CUDA)
+
+    # cuDNN picks the fastest algorithm by default, which can change results a little bit.
+    # These two lines make it always use the same algorithm (a bit slower, but reproducible).
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
 
 def get_git_commit() -> str:
     try:
@@ -205,9 +233,22 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 
 # --- Main Training Loop ---
 
-def train(data_dir: Path, model_name: str, det_box_file: Path, use_detector: bool, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str):
+def run_detector(data_dir: Path, det_box_file: Path, device):
+    # Runs the YOLO detector on train/ and val/ and saves the boxes as csv (det_box_file) in each subfolder.
+    # Called only ONCE in main() (not once per seed), because the boxes are the same for every seed.
+    for subdir in ["train", "val"]:
+        imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
+        detected_boxes_list = detect_animals(imgs_arr, device, 1)
+        sorted_boxes = crop_and_organize(detected_boxes_list)
+        save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
+
+
+def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str, seed: int) -> dict:
+    # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
+    set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
+
     device = get_device() # cuda (NVIDIA) -> mps (Mac) -> cpu
-    print(f"Device: {device}")
+    print(f"Device: {device} | Seed: {seed}")
     out_dir.mkdir(parents=True, exist_ok=True)
     use_mlflow = check_mlflow(enable_mlflow)
     
@@ -225,7 +266,7 @@ def train(data_dir: Path, model_name: str, det_box_file: Path, use_detector: boo
             save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
         print(f"Done, created {det_box_file}.")
     
-    train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file)
+    train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed)
 
     model = MODELS[model_name]()
 
@@ -248,6 +289,7 @@ def train(data_dir: Path, model_name: str, det_box_file: Path, use_detector: boo
                 "lr": lr,
                 "model": model_name,
                 "det_box_file": det_box_file or "none (whole images)",
+                "seed": seed,
             })
             mlflow.set_tags({
                 "git_commit": get_git_commit(),
@@ -256,6 +298,8 @@ def train(data_dir: Path, model_name: str, det_box_file: Path, use_detector: boo
             })
 
         best_val_f1 = 0.0
+        best_val_acc = 0.0  # accuracy of the epoch with the best F1
+        best_epoch = 0
         train_losses = []
         val_losses = []
 
@@ -283,6 +327,8 @@ def train(data_dir: Path, model_name: str, det_box_file: Path, use_detector: boo
             # Save best model weights
             if val_f1 > best_val_f1:
                 best_val_f1 = val_f1
+                best_val_acc = val_acc
+                best_epoch = epoch + 1
                 best_model_path = out_dir / "best_model.pth"
                 torch.save(model.state_dict(), best_model_path)
 
@@ -295,23 +341,59 @@ def train(data_dir: Path, model_name: str, det_box_file: Path, use_detector: boo
             mlflow.log_artifact(str(out_dir / "confusion_matrix_normalized.png"), artifact_path="plots")
             # Save best model weights (only after epochs finished to not slow down training)
             mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
+            mlflow.log_metrics({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
+
+    return {"seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
 
 
 def main():
     args = parse_args()
-    train(
-        data_dir=args.data_dir,
-        model_name=args.model,
-        det_box_file=args.det_box_file,
-        use_detector=args.use_detector,
-        out_dir=args.out_dir,
-        epochs=args.epochs,
-        batch_size=args.batch_size,
-        lr=args.lr,
-        enable_mlflow=args.mlflow,
-        experiment_name=args.experiment_name,
-        run_name=args.run_name
-    )
+    use_detector = args.use_detector
+
+    # Detector (runs once, before all seeds)
+    if use_detector and not args.det_box_file:
+        print("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
+        use_detector = False
+
+    if use_detector:
+        run_detector(args.data_dir, args.det_box_file, get_device())
+
+    results = []
+
+    # Train the same model once per seed. Every seed gets its own folder and MLflow run.
+    for seed in args.seeds:
+        print(f"\n===== {args.model} | seed {seed} =====")
+        result = train(
+            data_dir=args.data_dir,
+            model_name=args.model,
+            det_box_file=args.det_box_file,
+            out_dir=args.out_dir / f"seed_{seed}",
+            epochs=args.epochs,
+            batch_size=args.batch_size,
+            lr=args.lr,
+            enable_mlflow=args.mlflow,
+            experiment_name=args.experiment_name,
+            run_name=f"{args.run_name}_seed{seed}",
+            seed=seed,
+        )
+        results.append(result)
+
+    # Summary over all seeds: the median is used to compare models
+    # (one lucky or unlucky seed does not change the median much)
+    f1_scores = [r["best_val_f1"] for r in results]
+    acc_scores = [r["best_val_acc"] for r in results]
+
+    print(f"\n===== Summary {args.model} ({len(results)} seeds) =====")
+    for r in results:
+        print(f"Seed {r['seed']}: best epoch {r['best_epoch']} | Acc {r['best_val_acc'] * 100:.2f}% | Macro-F1 {r['best_val_f1']:.4f}")
+    print(f"Median Acc: {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1: {statistics.median(f1_scores):.4f}")
+    if len(results) > 1:
+        # spread between the seeds: if two models differ less than this, the difference is probably just noise
+        print(f"Range Acc: {(max(acc_scores) - min(acc_scores)) * 100:.2f} percentage points")
+
+    summary_df = pd.DataFrame(results)
+    summary_df.to_csv(args.out_dir / "seed_summary.csv", index=False)
+    print(f"Saved: {args.out_dir / 'seed_summary.csv'}")
 
 
 if __name__ == "__main__":

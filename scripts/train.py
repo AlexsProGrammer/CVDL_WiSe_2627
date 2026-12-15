@@ -28,6 +28,7 @@ import subprocess
 import statistics
 from pathlib import Path
 from contextlib import nullcontext
+import psutil
 
 import numpy as np
 import pandas as pd
@@ -52,6 +53,9 @@ from src.models import (NUM_CLASSES, get_device, to_training_labels,
                         efficientnet_b0, convnext_atto, convnext_tiny)
 
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
+
+process = psutil.Process(os.getpid()) # Get Process PID
+process.cpu_percent(interval=None) # Init CPU baseline before training starts
 
 # NUM_CLASSES (21 = 20 breeds + 1 reject class) and get_device() come from src/models/common.py,
 # so every file uses the same values.
@@ -124,6 +128,7 @@ def set_seed(seed: int):
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
+
 def get_git_commit() -> str:
     try:
         return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"]).decode().strip()
@@ -142,6 +147,27 @@ def check_mlflow(use_mlflow: bool) -> bool:
         print("[WARNING] --mlflow is set, but MLFLOW_TRACKING_URI is missing in .env. Running locally instead.")
         return False
     return True
+
+
+def get_process_metrics(device: torch.device) -> dict:
+    # CPU % and RAM (in MB)
+    metrics = {
+        "proc/cpu_percent": process.cpu_percent(interval=None) / psutil.cpu_count(),
+        "proc/ram_mb": process.memory_info().rss / (1024 ** 2),
+    }
+
+    # VRAM (only when running on CUDA)
+    if device.type == "cuda":
+        metrics["proc/gpu_mem_allocated_mb"] = torch.cuda.memory_allocated(device) / (1024 ** 2)
+        metrics["proc/gpu_mem_peak_mb"] = torch.cuda.max_memory_allocated(device) / (1024 ** 2)
+        torch.cuda.reset_peak_memory_stats(device) # Reset peak per epoch
+
+    # Apple GPU MPS
+    elif device.type == "mps":
+        metrics["proc/gpu_mem_allocated_mb"] = torch.mps.current_allocated_memory() / (1024 ** 2)
+        metrics["proc/gpu_mem_driver_mb"] = torch.mps.driver_allocated_memory() / (1024 ** 2)
+
+    return metrics
 
 
 # --- Train & Eval Steps ---
@@ -265,7 +291,8 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
     # Setup MLflow run if available, otherwise use an empty context
     if use_mlflow:
         mlflow.set_experiment(experiment_name)
-        run_context = mlflow.start_run(run_name=run_name)
+        # mlflow.set_system_metrics_sampling_interval(5) # Default is 10sec
+        run_context = mlflow.start_run(run_name=run_name, log_system_metrics=True)
     else:
         run_context = nullcontext()
 
@@ -278,6 +305,7 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
                 "model": model_name,
                 "det_box_file": det_box_file or "none (whole images)",
                 "seed": seed,
+                "cpu_count": psutil.cpu_count(),
             })
             mlflow.set_tags({
                 "git_commit": get_git_commit(),
@@ -307,10 +335,11 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
 
             if use_mlflow:
                 mlflow.log_metrics(
-                    {"train_loss": train_loss, "val_loss": val_loss, "val_acc": val_acc, 
-                     "val_f1": val_f1, "val_recall": val_recall, "val_precision": val_precision},
+                    {"train/train_loss": train_loss, "train/val_loss": val_loss, "train/val_acc": val_acc, 
+                     "train/val_f1": val_f1, "train/val_recall": val_recall, "train/val_precision": val_precision},
                     step=epoch,
                 )
+                mlflow.log_metrics(get_process_metrics(device), step=epoch)
 
             # Save best model weights
             if val_f1 > best_val_f1:
@@ -355,7 +384,7 @@ def main():
             data_dir=args.data_dir,
             model_name=args.model,
             det_box_file=args.det_box_file,
-            out_dir=args.out_dir / f"seed_{seed}",
+            out_dir=args.out_dir / f"s_{seed}",
             epochs=args.epochs,
             batch_size=args.batch_size,
             lr=args.lr,

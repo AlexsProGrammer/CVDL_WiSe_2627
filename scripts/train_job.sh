@@ -1,7 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=breed-train
 #SBATCH --partition=NvidiaAll
-#SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --time=04:00:00
 #SBATCH --output=runs/logs/slurm-%j.out

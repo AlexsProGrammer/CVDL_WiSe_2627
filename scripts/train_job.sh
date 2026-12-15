@@ -2,7 +2,7 @@
 #SBATCH --job-name=breed-train
 #SBATCH --partition=NvidiaAll
 #SBATCH --cpus-per-task=8
-#SBATCH --time=06:00:00
+#SBATCH --time=04:00:00
 #SBATCH --output=runs/logs/slurm-%j.out
 
 # Ensure the logs directory exists in runs/logs before Slurm needs it

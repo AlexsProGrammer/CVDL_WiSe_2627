@@ -93,14 +93,18 @@ def parse_args() -> argparse.Namespace:
     
 
 def create_slurm_job(run):
-    seeds_str = " ".join(map(str, run.get("seeds")))
-    run["seeds"] = seeds_str
-    print(f"Run in Slurm Mode. Seeds {seeds_str} are all run after each other")
+    run["seeds"] = run.get("seeds", [])
+    print(f"Run in Slurm Mode. Seeds {run.get("seeds", [])} are all run after each other")
     
     # 1. Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
     cli_args = []
     for key, val in run.items():
-        cli_args.extend([f"--{key}", str(val)])
+        flag = f"--{key}"
+        if isinstance(val, (list, tuple)):
+            cli_args.append(flag)
+            cli_args.extend(str(v) for v in val)
+        else:
+            cli_args.extend([flag, str(val)])
 
     # 2. Build command cleanly without empty strings ""
     cmd = ["sbatch", "--parsable", str(JOB_SCRIPT)]

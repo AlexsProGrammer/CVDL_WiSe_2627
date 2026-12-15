@@ -15,7 +15,7 @@ JOB_SCRIPT = SCRIPT_DIR / "train_job.sh"
 
 
 out_dir_folder = Path("runs")
-default_dataset_dir = Path("data/output/dataset_v2")
+default_dataset_dir = Path("data/dataset_mini_v2")
 
 use_det_box_fils = False
 default_det_box_file = Path("boxes.csv")
@@ -35,7 +35,7 @@ default_seeds = [0, 1, 2]
 models_to_train = [
     {
         "model": "mlp",
-        "run-name": "mlp_e80_b64_lr3_nd_v0"
+        "run-name": "mlp_e80_b64_lr3_nd_v1"
         # "data-dir": dataset_dir,
         # "out-dir": "runs/test_run",
         # "lr": 1e-4,
@@ -47,40 +47,40 @@ models_to_train = [
     },
     {
         "model": "lenet",
-        "run-name": "lenet_e80_b64_lr3_nd_v0"
+        "run-name": "lenet_e80_b64_lr3_nd_v1"
     },
-    {
-        "model": "alexnet",
-        "run-name": "alexnet_e80_b64_lr3_nd_v0"
-    },
-    {
-        "model": "resnet18",
-        "run-name": "resnet18_e80_b64_lr3_nd_v0"
-    },
-    {
-        "model": "resnet34",
-        "run-name": "resnet34_e80_b64_lr3_nd_v0"
-    },
-    {
-        "model": "preact_resnet18",
-        "run-name": "preact_resnet18_e80_b64_lr3_nd_v0"
-    },
-    {
-        "model": "preact_resnet34",
-        "run-name": "preact_resnet34_e80_b64_lr3_nd_v0"
-    },
-    {
-        "model": "efficientnet_b0",
-        "run-name": "efficientnet_b0_e80_b64_lr3_nd_v0"
-    },
-    {
-        "model": "convnext_atto",
-        "run-name": "convnext_atto_e80_b64_lr3_nd_v0"
-    },
-    {
-        "model": "convnext_tiny",
-        "run-name": "convnext_tiny_e80_b48_lr3_nd_v0",
-    },
+    # {
+    #     "model": "alexnet",
+    #     "run-name": "alexnet_e80_b64_lr3_nd_v0"
+    # },
+    # {
+    #     "model": "resnet18",
+    #     "run-name": "resnet18_e80_b64_lr3_nd_v0"
+    # },
+    # {
+    #     "model": "resnet34",
+    #     "run-name": "resnet34_e80_b64_lr3_nd_v0"
+    # },
+    # {
+    #     "model": "preact_resnet18",
+    #     "run-name": "preact_resnet18_e80_b64_lr3_nd_v0"
+    # },
+    # {
+    #     "model": "preact_resnet34",
+    #     "run-name": "preact_resnet34_e80_b64_lr3_nd_v0"
+    # },
+    # {
+    #     "model": "efficientnet_b0",
+    #     "run-name": "efficientnet_b0_e80_b64_lr3_nd_v0"
+    # },
+    # {
+    #     "model": "convnext_atto",
+    #     "run-name": "convnext_atto_e80_b64_lr3_nd_v0"
+    # },
+    # {
+    #     "model": "convnext_tiny",
+    #     "run-name": "convnext_tiny_e80_b48_lr3_nd_v0",
+    # },
 ]
 
 
@@ -92,6 +92,7 @@ def parse_args() -> argparse.Namespace:
 
 def create_slurm_job(run):
     seeds_str = " ".join(map(str, run.get("seeds")))
+    run["seeds"] = seeds_str
     print(f"Run in Slurm Mode. Seeds {seeds_str} are all run after each other")
     
     # 1. Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
@@ -144,18 +145,18 @@ def run_multi_train(run_slurm: bool = False):
             print(f"In item {idx} model key " + ("or run-name" if enable_mlflow else "") + "is missing")
             continue
         
-        run.get("data-dir")  = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
-        run.get("out-dir") = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / item.get("run-name"))
+        run["data-dir"]  = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
+        run["out-dir"] = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / item.get("run-name"))
     
-        run.get("epochs") = item.get("epochs") if item.get("epochs") else default_epochs
-        run.get("batch-size") = item.get("batch-size") if item.get("batch-size") else default_batch_size
-        run.get("lr") = item.get("lr") if item.get("lr") else default_lr
+        run["epochs"] = item.get("epochs") if item.get("epochs") else default_epochs
+        run["batch-size"] = item.get("batch-size") if item.get("batch-size") else default_batch_size
+        run["lr"] = item.get("lr") if item.get("lr") else default_lr
                 
-        run.get("det-box-file") = None if not use_det_box_fils else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
-        run.get("run-name") = item.get("run-name")
+        run["det-box-file"] = None if not use_det_box_fils else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
+        run["run-name"] = item.get("run-name")
         
         print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {item.get("run-name")} | Epochs: {run.get("epochs")} | Batch-Size: {run.get("batch-size")} | Learning-Rate: {run.get("lr")}\n")
-        run.get("seeds") = item.get("seeds") if item.get("seeds") else default_seeds
+        run["seeds"] = item.get("seeds") if item.get("seeds") else default_seeds
         
         # If the data-dir is custom set run detector again with enable_detector is set
         if item.get("data-dir") and enable_detector:

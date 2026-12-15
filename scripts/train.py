@@ -236,11 +236,13 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 def run_detector(data_dir: Path, det_box_file: Path, device):
     # Runs the YOLO detector on train/ and val/ and saves the boxes as csv (det_box_file) in each subfolder.
     # Called only ONCE in main() (not once per seed), because the boxes are the same for every seed.
+    print("Running all images through detector. Please wait ...")
     for subdir in ["train", "val"]:
         imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
         detected_boxes_list = detect_animals(imgs_arr, device, 1)
         sorted_boxes = crop_and_organize(detected_boxes_list)
         save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
+    print(f"Done, created {det_box_file}.")
 
 
 def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str, seed: int) -> dict:
@@ -251,20 +253,6 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
     print(f"Device: {device} | Seed: {seed}")
     out_dir.mkdir(parents=True, exist_ok=True)
     use_mlflow = check_mlflow(enable_mlflow)
-    
-    # Detector
-    if use_detector and not det_box_file:
-        print("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
-        use_detector = False
-        
-    if use_detector:
-        print("Running all images through detector. Please wait ...")
-        for subdir in ["train", "val"]:
-            imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
-            detected_boxes_list = detect_animals(imgs_arr, device, 1)
-            sorted_boxes = crop_and_organize(detected_boxes_list)
-            save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
-        print(f"Done, created {det_box_file}.")
     
     train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed)
 

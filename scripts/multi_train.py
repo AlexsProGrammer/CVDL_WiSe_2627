@@ -15,18 +15,22 @@ JOB_SCRIPT = SCRIPT_DIR / "train_job.sh"
 
 
 out_dir_folder = Path("runs")
-default_dataset_dir = Path("data/dataset_mini_v2")
+default_dataset_dir = Path("data/dataset_v2")
 
+enable_detector = True
 use_det_box_file = True
 default_det_box_file = Path("boxes.csv")
+run_name_detector_str = "nd" # nd | dyolo
+version = "0" # 0 = Scratch | 5 = Pretrained Weights
 
 enable_mlflow = True
-enable_detector = True
 
-experiment_name = "breed-classification"
+experiment_name = f"breed-classification-{run_name_detector_str}-v{version}"
 default_epochs = 80
 default_batch_size = 32
 default_lr = 1e-3
+run_name_lr_str = "3"
+
 # Every model is trained once per seed; models are compared by the median (see scripts/README.md -> Seeds).
 # Everyone uses the same seeds so the comparison is fair. Can be overwritten per model with "seeds": [...]
 default_seeds = [0, 1, 2]
@@ -35,7 +39,7 @@ default_seeds = [0, 1, 2]
 models_to_train = [
     {
         "model": "mlp",
-        "run-name": "mlp_e80_b64_lr3_nd_v1"
+        # "run-name": f"mlp_e80_b64_lr3__v0"
         # "data-dir": dataset_dir,
         # "out-dir": "runs/test_run",
         # "lr": 1e-4,
@@ -47,40 +51,31 @@ models_to_train = [
     },
     {
         "model": "lenet",
-        "run-name": "lenet_e80_b64_lr3_nd_v1"
     },
-    # {
-    #     "model": "alexnet",
-    #     "run-name": "alexnet_e80_b64_lr3_nd_v0"
-    # },
-    # {
-    #     "model": "resnet18",
-    #     "run-name": "resnet18_e80_b64_lr3_nd_v0"
-    # },
-    # {
-    #     "model": "resnet34",
-    #     "run-name": "resnet34_e80_b64_lr3_nd_v0"
-    # },
-    # {
-    #     "model": "preact_resnet18",
-    #     "run-name": "preact_resnet18_e80_b64_lr3_nd_v0"
-    # },
-    # {
-    #     "model": "preact_resnet34",
-    #     "run-name": "preact_resnet34_e80_b64_lr3_nd_v0"
-    # },
-    # {
-    #     "model": "efficientnet_b0",
-    #     "run-name": "efficientnet_b0_e80_b64_lr3_nd_v0"
-    # },
-    # {
-    #     "model": "convnext_atto",
-    #     "run-name": "convnext_atto_e80_b64_lr3_nd_v0"
-    # },
-    # {
-    #     "model": "convnext_tiny",
-    #     "run-name": "convnext_tiny_e80_b48_lr3_nd_v0",
-    # },
+    {
+        "model": "alexnet",
+    },
+    {
+        "model": "resnet18",
+    },
+    {
+        "model": "resnet34",
+    },
+    {
+        "model": "preact_resnet18",
+    },
+    {
+        "model": "preact_resnet34",
+    },
+    {
+        "model": "efficientnet_b0",
+    },
+    {
+        "model": "convnext_atto",
+    },
+    {
+        "model": "convnext_tiny",
+    },
 ]
 
 
@@ -90,6 +85,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--run-slurm", action="store_true", help="Run as slurm scirpt for LMU CIP")
     
     return parser.parse_args()
+
+
+def create_run_name(model_name):
+    return f"{model_name}_e{default_epochs}_b{default_batch_size}_lr{run_name_lr_str}_{run_name_detector_str}_v{version}"
     
 
 def create_slurm_job(run):
@@ -160,8 +159,8 @@ def run_multi_train(run_slurm: bool = False):
     for idx, item in enumerate(models_to_train):
         run = {}
         # Check if all fields are set that are required
-        if not item.get("model") or (enable_mlflow and not item.get("run-name")):
-            print(f"In item {idx} model key " + ("or run-name" if enable_mlflow else "") + "is missing")
+        if not item.get("model"):
+            print(f"In item {idx} model key is missing")
             continue
         run["model"] = item.get("model")
         
@@ -173,7 +172,7 @@ def run_multi_train(run_slurm: bool = False):
         run["lr"] = item.get("lr") if item.get("lr") else default_lr
                 
         run["det-box-file"] = None if not use_det_box_file else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
-        run["run-name"] = item.get("run-name")
+        run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"))
         
         print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {item.get("run-name")} | Epochs: {run.get("epochs")} | Batch-Size: {run.get("batch-size")} | Learning-Rate: {run.get("lr")}\n")
         run["seeds"] = item.get("seeds") if item.get("seeds") else default_seeds

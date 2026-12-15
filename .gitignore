@@ -16,6 +16,7 @@ runs/*
 # Temp scirpts
 scripts/analyser_unified.py
 scripts/duplicate_check.py
+.temp/
 
 
 # ---

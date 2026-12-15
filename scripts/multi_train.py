@@ -152,6 +152,7 @@ def run_multi_train(run_slurm: bool = False):
         if not item.get("model") or (enable_mlflow and not item.get("run-name")):
             print(f"In item {idx} model key " + ("or run-name" if enable_mlflow else "") + "is missing")
             continue
+        run["model"] = item.get("model")
         
         run["data-dir"]  = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
         run["out-dir"] = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / item.get("run-name"))
@@ -174,7 +175,7 @@ def run_multi_train(run_slurm: bool = False):
         if run_slurm:            
             job_id = create_slurm_job(run)
             job_ids.append(job_id)
-            print(f"Queued {item.get('run-name')} -> Slurm Job ID: {job_id}")
+            print(f"Queued {run.get('run-name')} -> Slurm Job ID: {job_id}")
         else: # OR Run Localy
             results = []
             for seed in run.get("seeds"):
@@ -184,7 +185,7 @@ def run_multi_train(run_slurm: bool = False):
 
             acc_scores = [r["best_val_acc"] for r in results]
             f1_scores = [r["best_val_f1"] for r in results]
-            print(f"Model {item.get('model')}: Median Acc {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1 {statistics.median(f1_scores):.4f} ({len(run.get("seeds"))} seeds)")
+            print(f"Model {run.get('model')}: Median Acc {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1 {statistics.median(f1_scores):.4f} ({len(run.get("seeds"))} seeds)")
 
     if run_slurm:
         print("All submitted Job IDs:", job_ids)

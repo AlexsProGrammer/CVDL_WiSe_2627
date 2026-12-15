@@ -119,14 +119,16 @@ def create_slurm_job(run):
     return res.stdout.strip()  # --parsable returns ONLY the clean numeric ID (e.g., "123456")
 
 
-def create_detector_csv(data_dir: Path, det_box_file: Path):
+def create_detector_csv(data_dir: Path, det_box_file: Path, enable_detector: bool):
     # If detector is set create boxes.csv
     if enable_detector and not det_box_file:
         print("[Warning] enable_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
-        enable_detector = False
+        return False
 
     if enable_detector:
         run_detector(data_dir, det_box_file, get_device())
+    
+    return enable_detector
 
 
 
@@ -138,7 +140,7 @@ def run_multi_train(run_slurm: bool = False):
     (PROJECT_ROOT / "runs" / "logs").mkdir(parents=True, exist_ok=True)
     
     # Create detector csv once at the start
-    create_detector_csv(default_dataset_dir, default_det_box_file)
+    enable_detector = create_detector_csv(default_dataset_dir, default_det_box_file, enable_detector)
     
     for idx, item in enumerate(models_to_train):
         run = {}
@@ -162,7 +164,7 @@ def run_multi_train(run_slurm: bool = False):
         
         # If the data-dir is custom set run detector again with enable_detector is set
         if item.get("data-dir") and enable_detector:
-            create_detector_csv(run.get("data-dir") , run.get("det-box-file"))
+            enable_detector = create_detector_csv(run.get("data-dir") , run.get("det-box-file"), enable_detector)
 
         # Run with Slurm on LMU CIP
         if run_slurm:            

@@ -164,7 +164,7 @@ def run_multi_train(run_slurm: bool = False):
             continue
         run["model"] = item.get("model")
         run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"))
-
+        run["experiment-name"] = experiment_name
         
         run["data-dir"]  = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
         run["out-dir"] = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / run.get("run-name"))
@@ -191,7 +191,7 @@ def run_multi_train(run_slurm: bool = False):
             results = []
             for seed in run.get("seeds"):
                 print(f"--- Seed {seed} ---")
-                result = train(data_dir=run.get("data-dir") , model_name=run.get("model"), det_box_file=run.get("det-box-file"), out_dir=run.get("out-dir") / f"s_{seed}", epochs=run.get("epochs"), batch_size=run.get("batch-size"), lr=run.get("lr"), enable_mlflow=enable_mlflow, experiment_name=experiment_name, run_name=f"{run.get('run-name')}_s{seed}", seed=seed)
+                result = train(data_dir=run.get("data-dir") , model_name=run.get("model"), det_box_file=run.get("det-box-file"), out_dir=run.get("out-dir") / f"s_{seed}", epochs=run.get("epochs"), batch_size=run.get("batch-size"), lr=run.get("lr"), enable_mlflow=enable_mlflow, experiment_name=run["experiment-name"], run_name=f"{run.get('run-name')}_s{seed}", seed=seed)
                 results.append(result)
 
             acc_scores = [r["best_val_acc"] for r in results]

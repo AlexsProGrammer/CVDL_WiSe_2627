@@ -85,9 +85,11 @@ models_to_train = [
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train Breed Classifier")
+    parser = argparse.ArgumentParser(description="Multi Train")
 
     parser.add_argument("--run-slurm", action="store_true", help="Run as slurm scirpt for LMU CIP")
+    
+    return parser.parse_args()
     
 
 def create_slurm_job(run):

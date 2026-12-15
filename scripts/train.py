@@ -362,7 +362,7 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
             mlflow.log_artifact(str(out_dir / "confusion_matrix_normalized.png"), artifact_path="plots")
             # Save best model weights (only after epochs finished to not slow down training)
             mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
-            mlflow.log_metrics({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
+            mlflow.log_params({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
 
     return {"seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
 
@@ -394,7 +394,7 @@ def main():
             lr=args.lr,
             enable_mlflow=args.mlflow,
             experiment_name=args.experiment_name,
-            run_name=f"{args.run_name}_seed{seed}",
+            run_name=f"{args.run_name}_s{seed}",
             seed=seed,
         )
         results.append(result)

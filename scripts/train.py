@@ -252,7 +252,7 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
     disp_norm = ConfusionMatrixDisplay(
         confusion_matrix=cm_norm, display_labels=labels_names
     )
-    disp_norm.plot(ax=ax, xticks_rotation=45, colorbar=False, values_format=".2f")
+    disp_norm.plot(ax=ax, xticks_rotation=45, colorbar=False, values_format=".2f", text_kw={"fontsize": 6})
     fig.savefig(out_dir / "confusion_matrix_normalized.png", bbox_inches="tight")
     plt.close(fig)
 
@@ -348,6 +348,10 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
                 best_epoch = epoch + 1
                 best_model_path = out_dir / "best_model.pth"
                 torch.save(model.state_dict(), best_model_path)
+                mlflow.log_metrics(
+                    {"train/best_val_f1": best_val_f1, "train/best_val_acc": best_val_acc},
+                    step=epoch,
+                )
 
         # Save plots locally and optionally upload to MLflow
         save_plots(train_losses, val_losses, all_labels, all_preds, out_dir)

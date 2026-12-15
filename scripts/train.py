@@ -254,7 +254,7 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
     
     # Detector
     if use_detector and not det_box_file:
-        printf("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
+        print("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
         use_detector = False
         
     if use_detector:

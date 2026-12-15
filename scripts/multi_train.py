@@ -17,7 +17,7 @@ JOB_SCRIPT = SCRIPT_DIR / "train_job.sh"
 out_dir_folder = Path("runs")
 default_dataset_dir = Path("data/dataset_mini_v2")
 
-use_det_box_fils = False
+use_det_box_file = True
 default_det_box_file = Path("boxes.csv")
 
 enable_mlflow = True
@@ -99,10 +99,21 @@ def create_slurm_job(run):
     # 1. Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
     cli_args = []
     for key, val in run.items():
+        # 1. Skip None values so "None" never gets passed as a string
+        if val is None:
+                    continue
+
         flag = f"--{key}"
-        if isinstance(val, (list, tuple)):
+
+        # 2. Handle boolean store_true flags cleanly
+        if isinstance(val, bool):
+            if val:
+                cli_args.append(flag)
+        # 3. Handle list flags like --seeds 0 1 2
+        elif isinstance(val, (list, tuple)):
             cli_args.append(flag)
             cli_args.extend(str(v) for v in val)
+        # 4. Standard string/number flags
         else:
             cli_args.extend([flag, str(val)])
 
@@ -161,7 +172,7 @@ def run_multi_train(run_slurm: bool = False):
         run["batch-size"] = item.get("batch-size") if item.get("batch-size") else default_batch_size
         run["lr"] = item.get("lr") if item.get("lr") else default_lr
                 
-        run["det-box-file"] = None if not use_det_box_fils else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
+        run["det-box-file"] = None if not use_det_box_file else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
         run["run-name"] = item.get("run-name")
         
         print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {item.get("run-name")} | Epochs: {run.get("epochs")} | Batch-Size: {run.get("batch-size")} | Learning-Rate: {run.get("lr")}\n")

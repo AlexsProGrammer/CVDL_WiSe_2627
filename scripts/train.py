@@ -342,7 +342,7 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
                 mlflow.log_metrics(get_process_metrics(device), step=epoch)
 
             # Save best model weights
-            if val_f1 > best_val_f1:
+            if val_f1 > best_val_f1 and epoch > 10:
                 best_val_f1 = val_f1
                 best_val_acc = val_acc
                 best_epoch = epoch + 1

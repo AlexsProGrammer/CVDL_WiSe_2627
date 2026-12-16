@@ -305,6 +305,7 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
                 "model": model_name,
                 "det_box_file": det_box_file or "none (whole images)",
                 "seed": seed,
+                "dataset": data_dir.name,
                 "cpu_count": psutil.cpu_count(),
             })
             mlflow.set_tags({

@@ -91,7 +91,8 @@ def run_visualizer(
     df = pd.read_csv(data_dir / "labels.csv") # filename, label
     
     print("Creating img grid. Please wait ...")
-    sample_indices = random.sample(range(len(image_list)), k=min(grid_size**2, len(image_list)))
+    # sample_indices = random.sample(range(len(image_list)), k=min(grid_size**2, len(image_list)))
+    sample_indices = range(len(image_list))
     for idx in sample_indices:
         row = df[df["filename"] == filenames[idx]]
         label = str(row["label"].iloc[0]) if not row.empty else None

@@ -74,6 +74,8 @@ MODELS = {
     "convnext_tiny": convnext_tiny,
 }
 
+DATASET_NORMS = ["simple", "imagenet"]
+
 
 # --- CLI Flags ---
 
@@ -95,8 +97,10 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
+    
     parser.add_argument("--use-detector", action="store_true", help="Enable Detector, creates det-box-file csv")
     parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
+    
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -104,6 +108,7 @@ def parse_args() -> argparse.Namespace:
     # Default is one seed (0): same behaviour as before, but now reproducible.
     # For a fair model comparison use several seeds and compare the median.
     parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="e.g. --seeds 0 1 2")
+    parser.add_argument("--dataset-norm-type", type=str, default="simple", choices=DATASET_NORMS)
 
     # MLflow flags
     parser.add_argument("--mlflow", action="store_true", help="Enable MLflow tracking")
@@ -271,7 +276,20 @@ def run_detector(data_dir: Path, det_box_file: Path, device):
     print(f"Done, created {det_box_file}.")
 
 
-def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: int, batch_size: int, lr: float, enable_mlflow: bool, experiment_name: str, run_name: str, seed: int) -> dict:
+def train(
+        data_dir: Path, 
+        model_name: str, 
+        det_box_file, 
+        out_dir: Path, 
+        epochs: int, 
+        batch_size: int, 
+        lr: float, 
+        enable_mlflow: bool, 
+        experiment_name: str, 
+        run_name: str, 
+        seed: int,
+        dataset_norm_type: str,
+    ) -> dict:
     # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
     set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
 
@@ -280,7 +298,7 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
     out_dir.mkdir(parents=True, exist_ok=True)
     use_mlflow = check_mlflow(enable_mlflow)
     
-    train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed)
+    train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed, norm=dataset_norm_type)
 
     model = MODELS[model_name]()
 
@@ -306,6 +324,7 @@ def train(data_dir: Path, model_name: str, det_box_file, out_dir: Path, epochs: 
                 "det_box_file": det_box_file or "none (whole images)",
                 "seed": seed,
                 "dataset": data_dir.name,
+                "dataset_norm_type": dataset_norm_type,
                 "cpu_count": psutil.cpu_count(),
             })
             mlflow.set_tags({
@@ -397,6 +416,7 @@ def main():
             experiment_name=args.experiment_name,
             run_name=f"{args.run_name}_s{seed}",
             seed=seed,
+            dataset_norm_type=args.dataset_norm_type,
         )
         results.append(result)
 

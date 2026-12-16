@@ -21,9 +21,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with images")
     parser.add_argument("--out-dir", type=Path, default=Path("eda_output/boxes_grid.png"))
     parser.add_argument("--grid-size", type=int, default=4, help="Grid size eg 4x4")
-    parser.add_argument("--use-detector", action="store_true", help="Enable Detector, creates det-box-file csv")
     parser.add_argument("--det-box-count", type=int, default=1, help="amount of boxes")
-    parser.add_argument("--det-box-file", type=Path, default="boxes.csv", help="e.g. boxes.csv, same name in train/ and val/")
      
     return parser.parse_args()
 
@@ -84,19 +82,11 @@ def run_visualizer(
     data_dir: Path,
     out_dir: Path,
     grid_size: int,
-    use_detector: bool,
     det_box_count: int,
-    det_box_file: Path,
 ) -> None:
     device = get_device()
     image_list, filenames = load_imgs_from_path_in_array(data_dir)
     images_with_box = []
-
-    if use_detector:
-        print("Running all images through detector. Please wait ...")
-        detected_boxes_list = detect_animals(image_list, device, det_box_count)
-        sorted_boxes = crop_and_organize(detected_boxes_list)
-        save_boxes(sorted_boxes, filenames, data_dir / det_box_file)
 
     df = pd.read_csv(data_dir / "labels.csv") # filename, label
     
@@ -106,14 +96,15 @@ def run_visualizer(
         row = df[df["filename"] == filenames[idx]]
         label = str(row["label"].iloc[0]) if not row.empty else None
 
-        result_boxes = detect_animal_on_img(image_list[idx], device, 1)[0]
+        result_boxes = detect_animal_on_img(image_list[idx], device, det_box_count)[0]
         sorted_boxes = crop_and_organize_on_img(result_boxes)
-        for box in sorted_boxes: 
-            if len(box) == 0:
-                images_with_box.append(image_list[idx])
-            for j in range(len(box)):
-                cords = box[j].xyxy[0].int().tolist()
-                images_with_box.append(draw_box_on_image(image_list[idx], cords, label=label, color=BOX_COLORS[j]))
+        current_img = Image.fromarray(image_list[idx])
+        for j, box in enumerate(sorted_boxes):
+            cords = box.xyxy[0].int().tolist()
+            color = BOX_COLORS[j % len(BOX_COLORS)]
+            current_img = draw_box_on_image(current_img, cords, label=label if j==0 else None, color=color)
+
+        images_with_box.append(current_img)
 
     save_imageGrid(images_with_box, out_dir)
     print(f"Finished. Safed to {out_dir}")
@@ -126,9 +117,7 @@ def main() -> None:
         data_dir=args.data_dir,
         out_dir=args.out_dir,
         grid_size=args.grid_size,
-        use_detector=args.use_detector,
         det_box_count=args.det_box_count,
-        det_box_file=args.det_box_file,
     )
 
 

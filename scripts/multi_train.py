@@ -20,7 +20,7 @@ default_dataset_dir = Path("data/dataset_v2")
 enable_detector = True
 use_det_box_file = True
 default_det_box_file = Path("boxes.csv")
-run_name_detector_str = "nd" # nd | dyolo
+run_name_detector_str = "nd" # nd | dyolo11n | dyolo26x | ...
 version = "0" # 0 = Scratch | 5 = Pretrained Weights
 
 enable_mlflow = True

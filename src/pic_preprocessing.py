@@ -2,10 +2,16 @@ from PIL import Image
 CROP_SIZE = 224 #output size of all pictures for the model (224x224)
 CROP_MARGIN = 0.1
 
-#mean and std for Normalisation: maps [0,1] to [-1,1] for each colour channel
-#TODO: for pretrained models change to ImageNet values
-NORM_MEAN = [0.5, 0.5, 0.5]
-NORM_STD = [0.5, 0.5, 0.5]
+
+#normalisation options: name -> (mean, std, padding colour) per colour channel (R, G, B)
+#padding colour = mean * 255, so the padding becomes 0 after normalisation (neutral for the model)
+#simple:   maps [0,1] to [-1,1]                       -> padding (128, 128, 128)
+#imagenet: ImageNet statistics, maps [0,1] to ca. [-2.1, 2.6] -> padding (124, 116, 104), needed for pretrained models
+NORMALIZATION_VALUES = {
+    'simple':   ([0.5, 0.5, 0.5],       [0.5, 0.5, 0.5],       (128, 128, 128)),
+    'imagenet': ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225], (124, 116, 104)),
+}
+
 
 def crop_box(image, box, margin=CROP_MARGIN): 
     """Crop an image to a detector box, enlarged by a margin on every side.
@@ -71,20 +77,21 @@ def resize_center(image, size=CROP_SIZE):
     return crop_img
 
 
-def padding_resize(image, size=CROP_SIZE):
+def padding_resize(image, size=CROP_SIZE, padding_colour=NORMALIZATION_VALUES['imagenet'][2]):
     """Resize an image so its longer side equals size, then fill the shorter side with padding to a square.
 
     The aspect ratio is preserved, Bicubic resampling is used,
-    which smooths the image while downscaling (anti-aliasing). With Detector Boxes that are
-    smaller than 224, the factor upscales the picture, so that 1 side is 224 and the other side
-    is padded. The resized picture is 
-    then pasted in the center of a size x size black picture, the smaller
-    side is filled with padding.
+    which smooths the image while downscaling (anti-aliasing). Detector boxes that are
+    smaller than size are upscaled, so that the longer side is size and the shorter side
+    is padded. The resized picture is pasted in the center of a size x size picture
+    filled with padding_colour.
 
     Args:
         image (PIL Image): Detector crop to resize
         size (int, optional): Side length of the square output in pixels.
             Defaults to CROP_SIZE (224).
+        padding_colour (tuple, optional): RGB fill colour, should match the normalisation
+            (see NORMALIZATION_VALUES). Defaults to the ImageNet mean colour (124, 116, 104).
 
     Returns:
         PIL.Image.Image: The padded image of size (size, size).
@@ -96,7 +103,7 @@ def padding_resize(image, size=CROP_SIZE):
     factor = size/long_side
     new_width, new_height = round(width*factor), round(height*factor)
     small_img = image.resize((new_width, new_height), resample=Image.Resampling.BICUBIC)
-    square = Image.new('RGB', (size, size), color=(0,0,0,)) #creates black square to paste small_img in
+    square = Image.new('RGB', (size, size), color=padding_colour) #creates coloured square to paste small_img in
     square.paste(small_img, ((size-new_width)//2, (size-new_height)//2)) #needs coordinates of top, left pixel    
     return square
 

@@ -1,7 +1,6 @@
 from ultralytics import YOLO
 import csv
 
-model = YOLO("yolo26x.pt")
 
 def detect_animals(arrayofimages, device, maxdet):
     resultslist = []
@@ -15,7 +14,7 @@ def detect_animals(arrayofimages, device, maxdet):
         # max_det is the maximum number of detections to return
     return resultslist
 
-def detect_animal_on_img(image, device, maxdet):
+def detect_animal_on_img(image, device, maxdet, model=YOLO("yolo26x.pt")):
     results = model.predict(source=image, conf=0.5, iou=0.3, device=device, max_det=maxdet, save=False, classes=[15,16], verbose=False)
     return results
     # iou is the minimal intersection over union threshold for a detection to be considered valid. A higher value means stricter criteria for overlapping boxes.

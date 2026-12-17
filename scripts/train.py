@@ -38,6 +38,7 @@ import matplotlib.pyplot as plt
 from sklearn.metrics import f1_score, recall_score, precision_score, confusion_matrix, ConfusionMatrixDisplay
 from tqdm import tqdm
 from dotenv import load_dotenv
+from ultralytics import YOLO
 
 try:
     import mlflow
@@ -80,12 +81,14 @@ OPTIMIZERS = ["adam", "adamw", "sgd"]
 #Normalisation settings to be chosen with --dataset-norm-type
 DATASET_NORMS = ["simple", "imagenet"]
 
+DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
+
 
 # --- CLI Flags ---
 
 # --data-dir (required): root dataset folder containing train/ and val/ subfolders
 # --model (required): which model to train, one of the names in MODELS
-# --use-detector (optional): run detector, creates det-box-file in train and val subfolder (REQUIRES: --det-box-file file name)
+# --detector (optional): set the model for detector, creates det-box-file in train and val subfolder (REQUIRES: --det-box-file file name)
 # --det-box-file (optional): csv filename for detector boxes inside train/ and val/ (no flag = whole images)
 # --out-dir (optional): folder to save checkpoints, metrics, and plots locally
 # --epochs (optional): number of training epochs
@@ -107,10 +110,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--optimizer", type=str, default="adam", required=False, choices=OPTIMIZERS,
                         help="adam (default, baseline), adamw, sgd (with momentum 0.9, needs a higher --lr, ca. 0.01-0.1)")
     
-    parser.add_argument("--use-detector", action="store_true", help="Enable Detector, creates det-box-file csv")
+    parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
+    
+    parser.add_argument("--detector", type=str, default="none", choices=DETECTOR_MODELS, help="Enable Detector, creates det-box-file csv")
     parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     
-    parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
+    parser.add_argument("--dataset-norm-type", type=str, default="imagenet", choices=DATASET_NORMS)
+    
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-4)
@@ -123,7 +129,6 @@ def parse_args() -> argparse.Namespace:
     # Default is one seed (0): same behaviour as before, but now reproducible.
     # For a fair model comparison use several seeds and compare the median.
     parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="e.g. --seeds 0 1 2")
-    parser.add_argument("--dataset-norm-type", type=str, default="imagenet", choices=DATASET_NORMS)
 
     # MLflow flags
     parser.add_argument("--mlflow", action="store_true", help="Enable MLflow tracking")
@@ -303,13 +308,14 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 
 # --- Main Training Loop ---
 
-def run_detector(data_dir: Path, det_box_file: Path, device):
+def run_detector(data_dir: Path, det_box_file: Path, device, detector):
     # Runs the YOLO detector on train/ and val/ and saves the boxes as csv (det_box_file) in each subfolder.
     # Called only ONCE in main() (not once per seed), because the boxes are the same for every seed.
+    detector_model = YOLO(f"{detector}.pt")
     print("Running all images through detector. Please wait ...")
     for subdir in ["train", "val"]:
         imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
-        detected_boxes_list = detect_animals(imgs_arr, device, 1)
+        detected_boxes_list = detect_animals(imgs_arr, device, 1, detector_model)
         sorted_boxes = crop_and_organize(detected_boxes_list)
         save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
     print(f"Done, created {det_box_file}.")
@@ -327,6 +333,8 @@ def train(
         experiment_name: str, 
         run_name: str, 
         seed: int,
+        dataset_norm_type: str,
+        detector: str,
         dataset_norm_type: str = "imagenet",
         optimizer_name: str = "adam",
         weight_decay: float = 0.0, 
@@ -390,6 +398,7 @@ def train(
                 "seed": seed,
                 "dataset": data_dir.name,
                 "dataset_norm_type": dataset_norm_type,
+                "detector": detector,
                 "cpu_count": psutil.cpu_count(),
                 "weight_decay": weight_decay,
                 "optimizer": optimizer_name,
@@ -401,6 +410,7 @@ def train(
                 "device": torch.cuda.get_device_name(0) if device.type == "cuda" else device.type,
             })
 
+        best_model_path = None
         best_val_f1 = 0.0
         best_val_acc = 0.0  # accuracy of the epoch with the best F1
         best_epoch = 0
@@ -453,23 +463,24 @@ def train(
             mlflow.log_artifact(str(out_dir / "confusion_matrix.png"), artifact_path="plots")
             mlflow.log_artifact(str(out_dir / "confusion_matrix_normalized.png"), artifact_path="plots")
             # Save best model weights (only after epochs finished to not slow down training)
-            mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
-            mlflow.log_params({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
+            if best_model_path:
+                mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
+                mlflow.log_params({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
 
     return {"seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
 
 
 def main():
     args = parse_args()
-    use_detector = args.use_detector
-
+    use_detector = True if args.detector != DETECTOR_MODELS[0] else False
+    
     # Detector (runs once, before all seeds)
     if use_detector and not args.det_box_file:
         print("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
         use_detector = False
 
     if use_detector:
-        run_detector(args.data_dir, args.det_box_file, get_device())
+        run_detector(args.data_dir, args.det_box_file, get_device(), args.detector)
 
     results = []
 
@@ -489,6 +500,7 @@ def main():
             run_name=f"{args.run_name}_s{seed}",
             seed=seed,
             dataset_norm_type=args.dataset_norm_type,
+            detector=args.detector,
             optimizer_name=args.optimizer,
             weight_decay=args.weight_decay,
             cosine_warmup=args.cosine_warmup

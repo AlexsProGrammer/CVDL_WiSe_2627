@@ -17,15 +17,14 @@ JOB_SCRIPT = SCRIPT_DIR / "train_job.sh"
 out_dir_folder = Path("runs")
 default_dataset_dir = Path("data/dataset_v2")
 
-enable_detector = True
+default_detector_model = "yolo26x" # none, yolo11n, yolo26x
 use_det_box_file = True
 default_det_box_file = Path("boxes.csv")
-run_name_detector_str = "nd" # nd | dyolo11n | dyolo26x | ...
 version = "0" # 0 = Scratch | 5 = Pretrained Weights
 
 enable_mlflow = True
 
-experiment_name = f"breed-classification-{run_name_detector_str}-v{version}"
+experiment_name = f"breed-classification-d{default_detector_model}-v{version}"
 default_epochs = 80
 default_batch_size = 32
 default_lr = 1e-3
@@ -45,7 +44,7 @@ models_to_train = [
         # "lr": 1e-4,
         # "epochs": 25,
         # "batch-size": 64,
-        # "use-detector": False      # Never set detector here, only enable it globaly above with enable_detector
+        # "detector": "none"      # Never set detector here, only enable it globaly above with enable_detector
         # "det-box-file": boxes.csv
         # "seeds": [0, 1, 2]
     },
@@ -88,7 +87,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def create_run_name(model_name):
-    return f"{model_name}_e{default_epochs}_b{default_batch_size}_lr{run_name_lr_str}_{run_name_detector_str}_v{version}"
+    return f"{model_name}_e{default_epochs}_b{default_batch_size}_lr{run_name_lr_str}_d{default_detector_model}_v{version}"
     
 
 def create_slurm_job(run):
@@ -133,14 +132,14 @@ def create_slurm_job(run):
     return res.stdout.strip()  # --parsable returns ONLY the clean numeric ID (e.g., "123456")
 
 
-def create_detector_csv(data_dir: Path, det_box_file: Path, enable_detector: bool):
+def create_detector_csv(data_dir: Path, det_box_file: Path, enable_detector: bool, default_detector_model: str):
     # If detector is set create boxes.csv
     if enable_detector and not det_box_file:
         print("[Warning] enable_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
         return False
 
     if enable_detector:
-        run_detector(data_dir, det_box_file, get_device())
+        run_detector(data_dir, det_box_file, get_device(), default_detector_model)
     
     return enable_detector
 
@@ -154,7 +153,8 @@ def run_multi_train(run_slurm: bool = False):
     (PROJECT_ROOT / "runs" / "logs").mkdir(parents=True, exist_ok=True)
     
     # Create detector csv once at the start
-    create_detector_csv(default_dataset_dir, default_det_box_file, enable_detector)
+    enable_detector = True if default_detector_model is not "none" else False
+    create_detector_csv(default_dataset_dir, default_det_box_file, enable_detector, default_detector_model)
     
     for idx, item in enumerate(models_to_train):
         run = {}
@@ -165,6 +165,7 @@ def run_multi_train(run_slurm: bool = False):
         run["model"] = item.get("model")
         run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"))
         run["experiment-name"] = experiment_name
+        run["detector"] = default_detector_model
         
         run["data-dir"]  = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
         run["out-dir"] = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / run.get("run-name"))
@@ -180,7 +181,7 @@ def run_multi_train(run_slurm: bool = False):
         
         # If the data-dir is custom set run detector again with enable_detector is set
         if item.get("data-dir") and enable_detector:
-            create_detector_csv(run.get("data-dir") , run.get("det-box-file"), enable_detector)
+            create_detector_csv(run.get("data-dir") , run.get("det-box-file"), enable_detector, default_detector_model)
 
         # Run with Slurm on LMU CIP
         if run_slurm:            
@@ -191,7 +192,20 @@ def run_multi_train(run_slurm: bool = False):
             results = []
             for seed in run.get("seeds"):
                 print(f"--- Seed {seed} ---")
-                result = train(data_dir=run.get("data-dir") , model_name=run.get("model"), det_box_file=run.get("det-box-file"), out_dir=run.get("out-dir") / f"s_{seed}", epochs=run.get("epochs"), batch_size=run.get("batch-size"), lr=run.get("lr"), enable_mlflow=enable_mlflow, experiment_name=run["experiment-name"], run_name=f"{run.get('run-name')}_s{seed}", seed=seed)
+                result = train(
+                    data_dir=run.get("data-dir"), 
+                    model_name=run.get("model"), 
+                    det_box_file=run.get("det-box-file"), 
+                    out_dir=run.get("out-dir") / f"s_{seed}", 
+                    epochs=run.get("epochs"), 
+                    batch_size=run.get("batch-size"), 
+                    lr=run.get("lr"), 
+                    enable_mlflow=enable_mlflow, 
+                    experiment_name=run["experiment-name"], 
+                    run_name=f"{run.get('run-name')}_s{seed}", 
+                    seed=seed,
+                    detector=default_detector_model,
+                )
                 results.append(result)
 
             acc_scores = [r["best_val_acc"] for r in results]

@@ -108,7 +108,7 @@ def parse_args() -> argparse.Namespace:
     # Default is one seed (0): same behaviour as before, but now reproducible.
     # For a fair model comparison use several seeds and compare the median.
     parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="e.g. --seeds 0 1 2")
-    parser.add_argument("--dataset-norm-type", type=str, default="simple", choices=DATASET_NORMS)
+    parser.add_argument("--dataset-norm-type", type=str, default="imagenet", choices=DATASET_NORMS)
 
     # MLflow flags
     parser.add_argument("--mlflow", action="store_true", help="Enable MLflow tracking")

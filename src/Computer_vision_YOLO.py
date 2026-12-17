@@ -1,7 +1,7 @@
 from ultralytics import YOLO
 import csv
 
-model = YOLO("yolo11n.pt")
+model = YOLO("yolo26x.pt")
 
 def detect_animals(arrayofimages, device, maxdet):
     resultslist = []

@@ -1,5 +1,5 @@
 from PIL import Image
-CROP_SIZE = 224 #output size of all pictures for the model (224x224)
+from src.models.common import IMAGE_SIZE
 CROP_MARGIN = 0.1
 
 
@@ -44,7 +44,7 @@ def crop_box(image, box, margin=CROP_MARGIN):
     return crop_image
 
 
-def resize_center(image, size=CROP_SIZE):
+def resize_center(image, size=IMAGE_SIZE):
     """Resize an image so its shorter side equals size, then center-crop it to a square.
 
     The aspect ratio is preserved during resizing. Bicubic resampling is used,
@@ -55,7 +55,7 @@ def resize_center(image, size=CROP_SIZE):
     Args:
         image (PIL Image): Detector Box to resize
         size (int, optional): Side length of the square output in pixels.
-            Defaults to CROP_SIZE (224).
+            Defaults to IMAGE_SIZE (224).
 
     Returns:
         PIL.Image.Image: The cropped image of size (size, size).
@@ -77,7 +77,7 @@ def resize_center(image, size=CROP_SIZE):
     return crop_img
 
 
-def padding_resize(image, size=CROP_SIZE, padding_colour=NORMALIZATION_VALUES['imagenet'][2]):
+def padding_resize(image, size=IMAGE_SIZE, padding_colour=NORMALIZATION_VALUES['imagenet'][2]):
     """Resize an image so its longer side equals size, then fill the shorter side with padding to a square.
 
     The aspect ratio is preserved, Bicubic resampling is used,
@@ -89,7 +89,7 @@ def padding_resize(image, size=CROP_SIZE, padding_colour=NORMALIZATION_VALUES['i
     Args:
         image (PIL Image): Detector crop to resize
         size (int, optional): Side length of the square output in pixels.
-            Defaults to CROP_SIZE (224).
+            Defaults to IMAGE_SIZE (224).
         padding_colour (tuple, optional): RGB fill colour, should match the normalisation
             (see NORMALIZATION_VALUES). Defaults to the ImageNet mean colour (124, 116, 104).
 

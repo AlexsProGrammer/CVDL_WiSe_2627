@@ -120,6 +120,12 @@ priority,folder_name,max_share
 
 #### Analyse Metadata
 
-```
+```bash
 python -m scripts.analyser_metadata --metadata-csv data/output/main/metadata.csv
+```
+
+#### Visulizer for Boxes
+
+```bash
+python -m scripts.det_boxes_visualizer --data-dir data/dataset_mini_v2/train --det-box-count 5
 ```

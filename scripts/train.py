@@ -333,7 +333,6 @@ def train(
         experiment_name: str, 
         run_name: str, 
         seed: int,
-        dataset_norm_type: str,
         detector: str,
         dataset_norm_type: str = "imagenet",
         optimizer_name: str = "adam",

@@ -1,16 +1,32 @@
-# Dataset + DataLoader
+"""Dataset + DataLoaders for the animal recognition challenge (20 cat/dog breeds + reject class).
 
+Input files (per split folder train/ or val/, created by scripts/build_dataset.py):
+    labels.csv      columns: filename, label
+                    one row per image, label in {-1, 0, ..., 19} (-1 = reject class / no target breed)
+    <det_box_file>  optional csv from the YOLO detector (save_boxes in src/Computer_vision_YOLO.py),
+                    columns: filename, x1, y1, x2, y2
+                    one row per image: the largest cat/dog box in absolute pixel coordinates,
+                    (x1, y1) = top left corner, (x2, y2) = bottom right corner;
+                    x1..y2 are empty if no cat/dog was detected
 
-# 1. get Detector Coordinates from csv and crop image to the box (with margin)
-# 2. resize to 224x224 pixels with antialiasing (BICUBIC) (functions in pic_preprocessing.py)
-# -> resize long side to 224, then pad to square with the mean colour of the normalisation
-# 3. create Dataset class
-# -> merge labels to boxes .csv from detector
-# -> open image from folder
-# -> crop to box with margin
-# -> convert to Tensor
-# -> Normalize per colour channel ('simple' or 'imagenet', see NORMALIZATION_VALUES)
-# 4. create Data Loader
+What AnimalDataset does:
+    __init__:    reads labels.csv and, if det_box_file is given, merges the box coordinates
+                 to the labels via the column 'filename' (left join: every image from labels.csv
+                 is kept, images without a box get NaN as coordinates)
+    __getitem__: per image
+        1. open the image as RGB (always 3 colour channels, also for greyscale/RGBA images)
+        2. crop it to the detector box + CROP_MARGIN (crop_box in pic_preprocessing.py);
+           the whole image is used if no det_box_file was given or no box was found
+        3. resize the longer side to CROP_SIZE (224) with BICUBIC resampling (anti-aliasing)
+           and pad the shorter side to a square with the mean colour of the chosen
+           normalisation (padding_resize in pic_preprocessing.py)
+        4. convert to a float tensor of shape (3, 224, 224) with values in [0, 1] (ToTensor)
+        5. normalise per colour channel ('simple' or 'imagenet', see NORMALIZATION_VALUES)
+        -> returns (image tensor, label); the label is returned unchanged from labels.csv
+           (the mapping -1 -> 20 for the loss is not done here, but in scripts/train.py)
+
+get_dataloaders() builds the train and val DataLoaders used in scripts/train.py.
+"""
 
 from PIL import Image
 import pandas as pd
@@ -22,14 +38,22 @@ from pathlib import Path
 from src.pic_preprocessing import padding_resize, crop_box, NORMALIZATION_VALUES
 
 
-#structure folder: 
-# data_folder 
-#   all the images.jpg
-#   labels.csv
-#   boxes.csv (optional, any name: path is given with det_boxes)
+# Expected structure of ONE split folder (train/ or val/), as written by scripts/build_dataset.py:
+#   <split_folder>/
+#       00001.jpg, 00002.jpg, ...
+#       labels.csv          columns: filename, label   (label in {-1, 0, ..., 19})
+#       <det_box_file>.csv  optional, columns: filename, x1, y1, x2, y2 (from the YOLO detector)
 
 
 class AnimalDataset(torch.utils.data.Dataset):
+    """Dataset for one split folder (train/ or val/): returns (image tensor, label) per image.
+
+    Every image gets the same fixed preprocessing (crop to detector box -> padding_resize
+    -> ToTensor -> Normalize), for train and val alike.
+    #TODO Augmentation (random changes like flipping) is not implemented yet. If it is added, 
+    # only the train dataset should use it, so AnimalDataset then needs an option to 
+    # turn it on for train and off for val.
+    """
 
     def __init__(self, data_folder, det_box_file=None, norm='imagenet'):
         """

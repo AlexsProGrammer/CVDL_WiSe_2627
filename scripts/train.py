@@ -84,7 +84,7 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 
 # --data-dir (required): root dataset folder containing train/ and val/ subfolders
 # --model (required): which model to train, one of the names in MODELS
-# --use-detector (optional): run detector, creates det-box-file in train and val subfolder (REQUIRES: --det-box-file file name)
+# --detector (optional): set the model for detector, creates det-box-file in train and val subfolder (REQUIRES: --det-box-file file name)
 # --det-box-file (optional): csv filename for detector boxes inside train/ and val/ (no flag = whole images)
 # --out-dir (optional): folder to save checkpoints, metrics, and plots locally
 # --epochs (optional): number of training epochs
@@ -101,17 +101,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
     
+    parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
+    
     parser.add_argument("--detector", type=str, default="none", choices=DETECTOR_MODELS, help="Enable Detector, creates det-box-file csv")
     parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     
-    parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
+    parser.add_argument("--dataset-norm-type", type=str, default="imagenet", choices=DATASET_NORMS)
+    
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-4)
     # Default is one seed (0): same behaviour as before, but now reproducible.
     # For a fair model comparison use several seeds and compare the median.
     parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="e.g. --seeds 0 1 2")
-    parser.add_argument("--dataset-norm-type", type=str, default="imagenet", choices=DATASET_NORMS)
 
     # MLflow flags
     parser.add_argument("--mlflow", action="store_true", help="Enable MLflow tracking")

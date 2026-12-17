@@ -4,9 +4,10 @@ import statistics
 from pathlib import Path
 import argparse
 import subprocess
+import sys
 
-from src.models.scratch import get_device
-from scripts.train import train, run_detector
+from src.models import get_device
+from scripts.train import run_detector
 
 # Resolve paths reliably regardless of where you run multi_train.py from
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -86,16 +87,18 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# --- Helpers ---
+
 def create_run_name(model_name: str) -> str:
     return f"{model_name}_e{default_epochs}_b{default_batch_size}_lr{run_name_lr_str}_d{default_detector_model}_v{version}"
-    
 
-def create_slurm_job(run: dict) -> str:
-    run["seeds"] = run.get("seeds", [])
-    print(f"Run in Slurm Mode. Seeds {run.get("seeds", [])} are all run after each other")
-    
-    # 1. Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
+
+def build_cli_args(run: dict) -> list[str]:
     cli_args = []
+    if enable_mlflow:
+        cli_args.append("--mlflow")
+
+     # Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
     for key, val in run.items():
         # 1. Skip None values so "None" never gets passed as a string
         if val is None:
@@ -115,10 +118,17 @@ def create_slurm_job(run: dict) -> str:
         else:
             cli_args.extend([flag, str(val)])
 
+    return cli_args
+
+def create_slurm_job(run: dict) -> str:
+    run["seeds"] = run.get("seeds", [])
+    print(f"Run in Slurm Mode. Seeds {run.get("seeds", [])} are all run after each other")
+    
+    # 1. Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
+    cli_args = build_cli_args(run)
+
     # 2. Build command cleanly without empty strings ""
     cmd = ["sbatch", "--parsable", str(JOB_SCRIPT)]
-    if enable_mlflow:
-        cmd.append("--mlflow")
     cmd.extend(cli_args)
 
     # 3. Run with cwd=PROJECT_ROOT so $SLURM_SUBMIT_DIR and runs/logs always point to root/
@@ -132,7 +142,20 @@ def create_slurm_job(run: dict) -> str:
     return res.stdout.strip()  # --parsable returns ONLY the clean numeric ID (e.g., "123456")
 
 def create_local_run(run: dict) -> None:
-    pass
+    run["seeds"] = run.get("seeds", [])
+    print(f"Run in Local Mode. Seeds {run['seeds']} are all run after each other")
+
+    # sys.executable ensures it uses your active .venv Python!
+    # Use ["-m", "src.train"] cause train.py is run as a module
+    cmd = [sys.executable, "-m", "scripts.train"] 
+    cmd.extend(build_cli_args(run))
+
+    # Note: Do NOT pass capture_output=True here so live tqdm/epoch logs print to your terminal
+    subprocess.run(
+        cmd,
+        cwd=PROJECT_ROOT,
+        check=True,
+    )
 
 
 def create_detector_csv(data_dir: Path, det_box_file: Path, enable_detector: bool, default_detector_model: str) -> None:
@@ -145,6 +168,7 @@ def create_detector_csv(data_dir: Path, det_box_file: Path, enable_detector: boo
         run_detector(data_dir, det_box_file, get_device(), default_detector_model)
 
 
+# --- Main Func ---
 def run_multi_train(run_slurm: bool = False) -> None:
     if run_slurm and len(models_to_train) > 10:
         print("[ERROR]: Cant run more than 10 ")
@@ -153,7 +177,7 @@ def run_multi_train(run_slurm: bool = False) -> None:
     (PROJECT_ROOT / "runs" / "logs").mkdir(parents=True, exist_ok=True)
     
     # Create detector csv once at the start
-    enable_detector = True if default_detector_model is not "none" else False
+    enable_detector = True if default_detector_model != "none" else False
     create_detector_csv(default_dataset_dir, default_det_box_file, enable_detector, default_detector_model)
     
     for idx, item in enumerate(models_to_train):
@@ -189,28 +213,7 @@ def run_multi_train(run_slurm: bool = False) -> None:
             job_ids.append(job_id)
             print(f"Queued {run.get('run-name')} -> Slurm Job ID: {job_id}")
         else: # OR Run Localy
-            results = []
-            for seed in run.get("seeds"):
-                print(f"--- Seed {seed} ---")
-                result = train(
-                    data_dir=run.get("data-dir"), 
-                    model_name=run.get("model"), 
-                    det_box_file=run.get("det-box-file"), 
-                    out_dir=run.get("out-dir") / f"s_{seed}", 
-                    epochs=run.get("epochs"), 
-                    batch_size=run.get("batch-size"), 
-                    lr=run.get("lr"), 
-                    enable_mlflow=enable_mlflow, 
-                    experiment_name=run["experiment-name"], 
-                    run_name=f"{run.get('run-name')}_s{seed}", 
-                    seed=seed,
-                    detector=default_detector_model,
-                )
-                results.append(result)
-
-            acc_scores = [r["best_val_acc"] for r in results]
-            f1_scores = [r["best_val_f1"] for r in results]
-            print(f"Model {run.get('model')}: Median Acc {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1 {statistics.median(f1_scores):.4f} ({len(run.get("seeds"))} seeds)")
+            create_local_run(run)
 
     if run_slurm:
         print("All submitted Job IDs:", job_ids)

@@ -1,10 +1,17 @@
+#here you find the different functions for the preprocessing of 
+#the pictures / the boxes from the detector.
+#resize_center is currently not used in dataset.py: it is the alternative
+#(cropping instead of padding), kept for comparison and for the report.
+
+
+
 from PIL import Image
 from src.models.common import IMAGE_SIZE
 CROP_MARGIN = 0.1
 
 
 #normalisation options: name -> (mean, std, padding colour) per colour channel (R, G, B)
-#padding colour = mean * 255, so the padding becomes 0 after normalisation (neutral for the model)
+#padding colour = mean * 255, so the padding becomes ≈ 0 after normalisation (neutral for the model)
 #simple:   maps [0,1] to [-1,1]                       -> padding (128, 128, 128)
 #imagenet: ImageNet statistics, maps [0,1] to ca. [-2.1, 2.6] -> padding (124, 116, 104), needed for pretrained models
 NORMALIZATION_VALUES = {
@@ -53,7 +60,7 @@ def resize_center(image, size=IMAGE_SIZE):
     region is kept.
 
     Args:
-        image (PIL Image): Detector Box to resize
+        image (PIL Image): Image or Detector Box to resize
         size (int, optional): Side length of the square output in pixels.
             Defaults to IMAGE_SIZE (224).
 
@@ -70,7 +77,7 @@ def resize_center(image, size=IMAGE_SIZE):
     factor = size/min_side
     new_width, new_height = round(width*factor), round(height*factor)
     small_img = image.resize((new_width, new_height), resample=Image.Resampling.BICUBIC)
-    #cropping with coordinates (left, upper, right, down), with right-left=size and lower-upper=size
+    #cropping with coordinates (left, upper, right, lower), with right-left=size and lower-upper=size
     left_crop = int((new_width-size)/2)
     upper_crop = int((new_height-size)/2)
     crop_img = small_img.crop((left_crop, upper_crop, left_crop + size, upper_crop + size))

@@ -75,6 +75,10 @@ MODELS = {
     "convnext_tiny": convnext_tiny,
 }
 
+#all optimizers that can be chosen with --optimizer
+OPTIMIZERS = ["adam", "adamw", "sgd"]
+
+#Normalisation settings to be chosen with --dataset-norm-type
 DATASET_NORMS = ["simple", "imagenet"]
 
 DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
@@ -94,12 +98,16 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 # --experiment-name (optional): MLflow experiment name
 # --run-name (optional): MLflow run name
 # --seeds (optional): one or more seeds, e.g. --seeds 0 1 2 -> the model is trained once per seed
+# --optimizer (optional): adam (default, baseline), adamw, sgd
+# --weight-decay (optional): pulls weights towards 0 in every step, good against overfitting
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
 
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
+    parser.add_argument("--optimizer", type=str, default="adam", required=False, choices=OPTIMIZERS,
+                        help="adam (default, baseline), adamw, sgd (with momentum 0.9, needs a higher --lr, ca. 0.01-0.1)")
     
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
     
@@ -111,6 +119,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-4)
+    #if adamw is called with weight-decay=0, it works like adam
+    parser.add_argument("--weight-decay", type=float, default=0.0, help="0 = no weight decay (baseline). Typical: adamw 0.01-0.05, sgd 1e-4 to 5e-4. Ignored for adam.")
+
     # Default is one seed (0): same behaviour as before, but now reproducible.
     # For a fair model comparison use several seeds and compare the median.
     parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="e.g. --seeds 0 1 2")
@@ -178,6 +189,30 @@ def get_process_metrics(device: torch.device) -> dict:
         metrics["proc/gpu_mem_driver_mb"] = torch.mps.driver_allocated_memory() / (1024 ** 2)
 
     return metrics
+
+def get_optimizer(name, parameters, lr, weight_decay):
+    """Create the optimizer for training.
+
+    Args:
+        name (str): 'adam', 'adamw' or 'sgd'
+        parameters: model parameters to optimize (model.parameters())
+        lr (float): learning rate
+        weight_decay (float): pulls the weights towards 0 in every step (regularisation
+            against overfitting); only used for adamw and sgd. Typical values:
+            adamw ca. 0.01-0.05, sgd ca. 1e-4 to 5e-4
+
+    Returns:
+        torch.optim.Optimizer: the optimizer
+            - adam:  as before (baseline), no weight decay
+            - adamw: Adam with decoupled weight decay
+            - sgd:   SGD with momentum 0.9 (needs a higher lr than adam, ca. 0.01-0.1)
+    """
+    if name == "adam":
+        return torch.optim.Adam(params=parameters, lr=lr) #Adam has no weight decay, like in the scratch model
+    elif name == "adamw":
+        return torch.optim.AdamW(params=parameters, lr=lr, weight_decay=weight_decay)
+    elif name == "sgd":
+        return torch.optim.SGD(params=parameters, lr=lr, momentum=0.9, weight_decay=weight_decay) #
 
 
 # --- Train & Eval Steps ---
@@ -296,6 +331,9 @@ def train(
         seed: int,
         dataset_norm_type: str,
         detector: str,
+        dataset_norm_type: str = "imagenet",
+        optimizer_name: str = "adam",
+        weight_decay: float = 0.0
     ) -> dict:
     # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
     set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
@@ -309,8 +347,8 @@ def train(
 
     model = MODELS[model_name]()
 
-    model = model.to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    model = model.to(device) 
+    optimizer = get_optimizer(optimizer_name, model.parameters(), lr=lr, weight_decay=weight_decay)
     criterion = nn.CrossEntropyLoss()  # Applies softmax internally, so model outputs raw logits
 
     # Setup MLflow run if available, otherwise use an empty context
@@ -334,6 +372,8 @@ def train(
                 "dataset_norm_type": dataset_norm_type,
                 "detector": detector,
                 "cpu_count": psutil.cpu_count(),
+                "weight_decay": weight_decay,
+                "optimizer": optimizer_name
             })
             mlflow.set_tags({
                 "git_commit": get_git_commit(),
@@ -428,6 +468,8 @@ def main():
             seed=seed,
             dataset_norm_type=args.dataset_norm_type,
             detector=args.detector,
+            optimizer_name=args.optimizer,
+            weight_decay=args.weight_decay
         )
         results.append(result)
 

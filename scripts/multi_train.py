@@ -2,22 +2,35 @@
 
 import statistics
 from pathlib import Path
+import argparse
+import subprocess
 
-from scripts.train import train
+from src.models import get_device
+from scripts.train import train, run_detector
+
+# Resolve paths reliably regardless of where you run multi_train.py from
+SCRIPT_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SCRIPT_DIR.parent
+JOB_SCRIPT = SCRIPT_DIR / "train_job.sh"
 
 
 out_dir_folder = Path("runs")
-default_dataset_dir = Path("data/output/dataset_v2")
+default_dataset_dir = Path("data/dataset_v2")
 
-use_det_box_fils = False
+enable_detector = True
+use_det_box_file = True
 default_det_box_file = Path("boxes.csv")
+run_name_detector_str = "nd" # nd | dyolo11n | dyolo26x | ...
+version = "0" # 0 = Scratch | 5 = Pretrained Weights
 
 enable_mlflow = True
 
-experiment_name = "breed-classification"
+experiment_name = f"breed-classification-{run_name_detector_str}-v{version}"
 default_epochs = 80
-default_batch_size = 64
+default_batch_size = 32
 default_lr = 1e-3
+run_name_lr_str = "3"
+
 # Every model is trained once per seed; models are compared by the median (see scripts/README.md -> Seeds).
 # Everyone uses the same seeds so the comparison is fair. Can be overwritten per model with "seeds": [...]
 default_seeds = [0, 1, 2]
@@ -26,90 +39,176 @@ default_seeds = [0, 1, 2]
 models_to_train = [
     {
         "model": "mlp",
-        "run-name": "mlp_e80_b64_lr3_nd_v0"
+        # "run-name": f"mlp_e80_b64_lr3__v0"
         # "data-dir": dataset_dir,
         # "out-dir": "runs/test_run",
         # "lr": 1e-4,
         # "epochs": 25,
         # "batch-size": 64,
+        # "use-detector": False      # Never set detector here, only enable it globaly above with enable_detector
         # "det-box-file": boxes.csv
+        # "seeds": [0, 1, 2]
     },
     {
         "model": "lenet",
-        "run-name": "lenet_e80_b64_lr3_nd_v0"
     },
     {
         "model": "alexnet",
-        "run-name": "alexnet_e80_b64_lr3_nd_v0"
     },
     {
         "model": "resnet18",
-        "run-name": "resnet18_e80_b64_lr3_nd_v0"
     },
     {
         "model": "resnet34",
-        "run-name": "resnet34_e80_b64_lr3_nd_v0"
     },
     {
         "model": "preact_resnet18",
-        "run-name": "preact_resnet18_e80_b64_lr3_nd_v0"
     },
     {
         "model": "preact_resnet34",
-        "run-name": "preact_resnet34_e80_b64_lr3_nd_v0"
     },
     {
         "model": "efficientnet_b0",
-        "run-name": "efficientnet_b0_e80_b64_lr3_nd_v0"
     },
     {
         "model": "convnext_atto",
-        "run-name": "convnext_atto_e80_b64_lr3_nd_v0"
     },
     {
         "model": "convnext_tiny",
-        "run-name": "convnext_tiny_e80_b48_lr3_nd_v0",
-        "batch-size": 48
     },
 ]
 
 
-def run_multi_train():
-    for idx, item in enumerate(models_to_train):
-        # Check if all fields are set that are required
-        if not item.get("model") or (enable_mlflow and not item.get("run-name")):
-            print(f"In item {idx} model key " + ("or run-name" if enable_mlflow else "") + "is missing")
-            continue
-        
-        data_dir = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
-        out_dir = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / item.get("run-name"))
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Multi Train")
+
+    parser.add_argument("--run-slurm", action="store_true", help="Run as slurm scirpt for LMU CIP")
     
-        epochs = item.get("epochs") if item.get("epochs") else default_epochs
-        batch_size = item.get("batch-size") if item.get("batch-size") else default_batch_size
-        lr = item.get("lr") if item.get("lr") else default_lr
-                
-        det_box_file = None if not use_det_box_fils else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
+    return parser.parse_args()
+
+
+def create_run_name(model_name):
+    return f"{model_name}_e{default_epochs}_b{default_batch_size}_lr{run_name_lr_str}_{run_name_detector_str}_v{version}"
+    
+
+def create_slurm_job(run):
+    run["seeds"] = run.get("seeds", [])
+    print(f"Run in Slurm Mode. Seeds {run.get("seeds", [])} are all run after each other")
+    
+    # 1. Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
+    cli_args = []
+    for key, val in run.items():
+        # 1. Skip None values so "None" never gets passed as a string
+        if val is None:
+                    continue
+
+        flag = f"--{key}"
+
+        # 2. Handle boolean store_true flags cleanly
+        if isinstance(val, bool):
+            if val:
+                cli_args.append(flag)
+        # 3. Handle list flags like --seeds 0 1 2
+        elif isinstance(val, (list, tuple)):
+            cli_args.append(flag)
+            cli_args.extend(str(v) for v in val)
+        # 4. Standard string/number flags
+        else:
+            cli_args.extend([flag, str(val)])
+
+    # 2. Build command cleanly without empty strings ""
+    cmd = ["sbatch", "--parsable", str(JOB_SCRIPT)]
+    if enable_mlflow:
+        cmd.append("--mlflow")
+    cmd.extend(cli_args)
+
+    # 3. Run with cwd=PROJECT_ROOT so $SLURM_SUBMIT_DIR and runs/logs always point to root/
+    res = subprocess.run(
+        cmd,
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return res.stdout.strip()  # --parsable returns ONLY the clean numeric ID (e.g., "123456")
+
+
+def create_detector_csv(data_dir: Path, det_box_file: Path, enable_detector: bool):
+    # If detector is set create boxes.csv
+    if enable_detector and not det_box_file:
+        print("[Warning] enable_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
+        return False
+
+    if enable_detector:
+        run_detector(data_dir, det_box_file, get_device())
+    
+    return enable_detector
+
+
+
+def run_multi_train(run_slurm: bool = False):
+    if run_slurm and len(models_to_train) > 10:
+        print("[ERROR]: Cant run more than 10 ")
+    job_ids = []
+
+    (PROJECT_ROOT / "runs" / "logs").mkdir(parents=True, exist_ok=True)
+    
+    # Create detector csv once at the start
+    create_detector_csv(default_dataset_dir, default_det_box_file, enable_detector)
+    
+    for idx, item in enumerate(models_to_train):
+        run = {}
+        # Check if all fields are set that are required
+        if not item.get("model"):
+            print(f"In item {idx} model key is missing")
+            continue
+        run["model"] = item.get("model")
+        run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"))
+        run["experiment-name"] = experiment_name
         
-        print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {item.get("run-name")} | Epochs: {epochs} | Batch-Size: {batch_size} | Learning-Rate: {lr}\n")
-        seeds = item.get("seeds") if item.get("seeds") else default_seeds
+        run["data-dir"]  = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
+        run["out-dir"] = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / run.get("run-name"))
+    
+        run["epochs"] = item.get("epochs") if item.get("epochs") else default_epochs
+        run["batch-size"] = item.get("batch-size") if item.get("batch-size") else default_batch_size
+        run["lr"] = item.get("lr") if item.get("lr") else default_lr
+                
+        run["det-box-file"] = None if not use_det_box_file else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
+        
+        print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {run.get("run-name")} | Epochs: {run.get("epochs")} | Batch-Size: {run.get("batch-size")} | Learning-Rate: {run.get("lr")}\n")
+        run["seeds"] = item.get("seeds") if item.get("seeds") else default_seeds
+        
+        # If the data-dir is custom set run detector again with enable_detector is set
+        if item.get("data-dir") and enable_detector:
+            create_detector_csv(run.get("data-dir") , run.get("det-box-file"), enable_detector)
 
-        results = []
-        for seed in seeds:
-            print(f"--- Seed {seed} ---")
-            result = train(data_dir, item.get("model"), det_box_file, out_dir / f"seed_{seed}", epochs, batch_size, lr, enable_mlflow, experiment_name, f"{item.get('run-name')}_seed{seed}", seed)
-            results.append(result)
+        # Run with Slurm on LMU CIP
+        if run_slurm:            
+            job_id = create_slurm_job(run)
+            job_ids.append(job_id)
+            print(f"Queued {run.get('run-name')} -> Slurm Job ID: {job_id}")
+        else: # OR Run Localy
+            results = []
+            for seed in run.get("seeds"):
+                print(f"--- Seed {seed} ---")
+                result = train(data_dir=run.get("data-dir") , model_name=run.get("model"), det_box_file=run.get("det-box-file"), out_dir=run.get("out-dir") / f"s_{seed}", epochs=run.get("epochs"), batch_size=run.get("batch-size"), lr=run.get("lr"), enable_mlflow=enable_mlflow, experiment_name=run["experiment-name"], run_name=f"{run.get('run-name')}_s{seed}", seed=seed)
+                results.append(result)
 
-        acc_scores = [r["best_val_acc"] for r in results]
-        f1_scores = [r["best_val_f1"] for r in results]
-        print(f"Model {item.get('model')}: Median Acc {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1 {statistics.median(f1_scores):.4f} ({len(seeds)} seeds)")
+            acc_scores = [r["best_val_acc"] for r in results]
+            f1_scores = [r["best_val_f1"] for r in results]
+            print(f"Model {run.get('model')}: Median Acc {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1 {statistics.median(f1_scores):.4f} ({len(run.get("seeds"))} seeds)")
 
+    if run_slurm:
+        print("All submitted Job IDs:", job_ids)
 
 
 
 
 
 def main():
-    run_multi_train()
+    args = parse_args()
+    
+    run_multi_train(run_slurm=args.run_slurm)
 
 
 if __name__ == "__main__":

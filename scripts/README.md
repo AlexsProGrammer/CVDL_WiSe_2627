@@ -13,7 +13,27 @@ python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 2
 python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 20 --use-detector --det-box-file boxes.csv
 
 # 3. Multi Train
-python -m scripts.multi_train
+python -m scripts.multi_train --run-slurm
+```
+
+### Train on LMU CIP (Slurm)
+
+```bash
+# Create log dir
+mkdir -p runs/logs
+# Install Python venv and all requirements.txt
+
+# 1. Submit your training job to the cluster
+sbatch scripts/train_job.sh --data-dir data/dataset_v2 --model mlp --epochs 20 --lr 1e-3 --mlflow --run-name scratch_v0 --use-detector --det-box-file boxes.csv
+
+# 2. Check if your job is PENDING (PD) or RUNNING (R) and which node it got
+squeue -u $USER
+
+# 3. Watch live console output while logged in (Ctrl+C stops watching without killing the job)
+tail -f slurm-<JOB_ID>.out
+
+# 4. Cancel a job if you spot a bug early
+scancel <JOB_ID>
 ```
 
 ### Seeds (for fair model comparison)
@@ -96,10 +116,4 @@ priority,folder_name,max_share
 2,animals10_negatives,0.4
 3,dog_breeds_70,1.0
 ...
-```
-
-#### Analyse Metadata
-
-```
-python -m scripts.analyser_metadata --metadata-csv data/output/main/metadata.csv
 ```

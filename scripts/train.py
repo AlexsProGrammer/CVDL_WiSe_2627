@@ -315,7 +315,7 @@ def run_detector(data_dir: Path, det_box_file: Path, device, detector):
     print("Running all images through detector. Please wait ...")
     for subdir in ["train", "val"]:
         imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
-        detected_boxes_list = detect_animals(imgs_arr, device, 1, detector_model)
+        detected_boxes_list = detect_animals(imgs_arr, device, 1, detector_model, detector)
         sorted_boxes = crop_and_organize(detected_boxes_list)
         save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
     print(f"Done, created {det_box_file}.")

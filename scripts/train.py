@@ -76,6 +76,8 @@ MODELS = {
 
 DATASET_NORMS = ["simple", "imagenet"]
 
+DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
+
 
 # --- CLI Flags ---
 
@@ -98,7 +100,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
     
-    parser.add_argument("--use-detector", action="store_true", help="Enable Detector, creates det-box-file csv")
+    parser.add_argument("--detector", type=str, default="none", choices=DETECTOR_MODELS, help="Enable Detector, creates det-box-file csv")
     parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
@@ -289,6 +291,7 @@ def train(
         run_name: str, 
         seed: int,
         dataset_norm_type: str,
+        detector: str,
     ) -> dict:
     # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
     set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
@@ -325,6 +328,7 @@ def train(
                 "seed": seed,
                 "dataset": data_dir.name,
                 "dataset_norm_type": dataset_norm_type,
+                "detector": detector,
                 "cpu_count": psutil.cpu_count(),
             })
             mlflow.set_tags({
@@ -333,6 +337,7 @@ def train(
                 "device": torch.cuda.get_device_name(0) if device.type == "cuda" else device.type,
             })
 
+        best_model_path = None
         best_val_f1 = 0.0
         best_val_acc = 0.0  # accuracy of the epoch with the best F1
         best_epoch = 0
@@ -381,16 +386,17 @@ def train(
             mlflow.log_artifact(str(out_dir / "confusion_matrix.png"), artifact_path="plots")
             mlflow.log_artifact(str(out_dir / "confusion_matrix_normalized.png"), artifact_path="plots")
             # Save best model weights (only after epochs finished to not slow down training)
-            mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
-            mlflow.log_params({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
+            if best_model_path:
+                mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
+                mlflow.log_params({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
 
     return {"seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
 
 
 def main():
     args = parse_args()
-    use_detector = args.use_detector
-
+    use_detector = True if args.detector != DETECTOR_MODELS[0] else False
+    
     # Detector (runs once, before all seeds)
     if use_detector and not args.det_box_file:
         print("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
@@ -417,6 +423,7 @@ def main():
             run_name=f"{args.run_name}_s{seed}",
             seed=seed,
             dataset_norm_type=args.dataset_norm_type,
+            detector=args.detector,
         )
         results.append(result)
 

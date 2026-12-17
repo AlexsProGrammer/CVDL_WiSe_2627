@@ -5,7 +5,7 @@ from pathlib import Path
 import argparse
 import subprocess
 
-from src.models import get_device
+from src.models.scratch import get_device
 from scripts.train import train, run_detector
 
 # Resolve paths reliably regardless of where you run multi_train.py from

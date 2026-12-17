@@ -49,9 +49,9 @@ from inference import CLASSES
 from src.utils import load_imgs_from_path_in_array
 from src.Computer_vision_YOLO import detect_animals, crop_and_organize, save_boxes
 from src.dataset import get_dataloaders
-from src.models import (NUM_CLASSES, get_device, to_training_labels,
-                        MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
-                        efficientnet_b0, convnext_atto, convnext_tiny)
+from src.models import NUM_CLASSES, get_device, to_training_labels
+from src.models.scratch import (MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
+                                efficientnet_b0, convnext_atto, convnext_tiny)
 
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
 
@@ -329,7 +329,6 @@ def train(
         experiment_name: str, 
         run_name: str, 
         seed: int,
-        dataset_norm_type: str,
         detector: str,
         dataset_norm_type: str = "imagenet",
         optimizer_name: str = "adam",

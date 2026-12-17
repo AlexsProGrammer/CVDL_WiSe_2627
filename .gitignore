@@ -2,7 +2,10 @@
 data/*
 val_official/
 weights/
+runs/
+mlruns/
 eda_output/
+runs/*
 *.pth
 *.pt
 *.onnx
@@ -12,6 +15,11 @@ eda_output/
 
 # Temp scirpts
 scripts/analyser_unified.py
+scripts/duplicate_check.py
+scripts/analyser_metadata.py
+scripts/det_boxes_visualizer.py
+src/test_computer_vision_yolo.py
+.temp/
 
 
 # ---
@@ -241,3 +249,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+#MacOS
+.DS_Store

@@ -1,1 +1,442 @@
-# Unified training & MLflow runner
+# Unified Training & MLflow Runner
+# Trains classification models (scratch CNN or pretrained backbones) in Normal (local) or MLflow mode
+
+# Diagram:
+#   1. Init - get Device & MLFlow is setup if available
+#   2. Dataloader - Get Train & Val Loader
+#   3. Init Model - Get the Model
+#   4. Create Run in MLFlow - if MLFlow is active
+#   5. Train Loop:
+#   5.1. Train one Epoch - use Train Dataset 
+#   5.2. Evaluate after one epoch - use Val Dataset
+#   5.3. Append train_loss & val_loss
+#   5.4. Send metrics also to mlflow
+#   5.5. Save best model weights by comparing f1 scores
+#   5.6. Save plots from loss & confusion matrix locally and in mlflow
+#   6. Repeat 1-5 for every seed in --seeds and save the median over all seeds in seed_summary.csv
+
+# Usage:
+#   python -m scripts.train --data-dir data/output/main --model resnet18 --epochs 80 --lr 1e-3 --batch-size 64 --seeds 0 1 2 --out-dir runs/resnet18
+#   -> trains resnet18 3 times (seed 0, 1, 2), results in runs/resnet18/seed_<X>/ and runs/resnet18/seed_summary.csv
+#   Compare models by the MEDIAN over the seeds, and everyone uses the same seeds (0 1 2).
+#   More info: scripts/README.md -> "Seeds"
+
+import os
+import random
+import argparse
+import subprocess
+import statistics
+from pathlib import Path
+from contextlib import nullcontext
+import psutil
+
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn as nn
+import matplotlib.pyplot as plt
+from sklearn.metrics import f1_score, recall_score, precision_score, confusion_matrix, ConfusionMatrixDisplay
+from tqdm import tqdm
+from dotenv import load_dotenv
+
+try:
+    import mlflow
+except ImportError:
+    mlflow = None
+
+from inference import CLASSES
+from src.utils import load_imgs_from_path_in_array
+from src.Computer_vision_YOLO import detect_animals, crop_and_organize, save_boxes
+from src.dataset import get_dataloaders
+from src.models import (NUM_CLASSES, get_device, to_training_labels,
+                        MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
+                        efficientnet_b0, convnext_atto, convnext_tiny)
+
+load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
+
+process = psutil.Process(os.getpid()) # Get Process PID
+process.cpu_percent(interval=None) # Init CPU baseline before training starts
+
+# NUM_CLASSES (21 = 20 breeds + 1 reject class) and get_device() come from src/models/common.py,
+# so every file uses the same values.
+
+# All models that can be chosen with --model
+MODELS = {
+    "mlp": MLP,
+    "lenet": LeNet5,
+    "alexnet": AlexNet,
+    "resnet18": resnet18,
+    "resnet34": resnet34,
+    "preact_resnet18": preact_resnet18,
+    "preact_resnet34": preact_resnet34,
+    "efficientnet_b0": efficientnet_b0,
+    "convnext_atto": convnext_atto,
+    "convnext_tiny": convnext_tiny,
+}
+
+DATASET_NORMS = ["simple", "imagenet"]
+
+
+# --- CLI Flags ---
+
+# --data-dir (required): root dataset folder containing train/ and val/ subfolders
+# --model (required): which model to train, one of the names in MODELS
+# --use-detector (optional): run detector, creates det-box-file in train and val subfolder (REQUIRES: --det-box-file file name)
+# --det-box-file (optional): csv filename for detector boxes inside train/ and val/ (no flag = whole images)
+# --out-dir (optional): folder to save checkpoints, metrics, and plots locally
+# --epochs (optional): number of training epochs
+# --batch-size (optional): batch size
+# --lr (optional): learning rate
+# --mlflow (optional): enable MLflow tracking (falls back to normal mode with warning if unconfigured)
+# --experiment-name (optional): MLflow experiment name
+# --run-name (optional): MLflow run name
+# --seeds (optional): one or more seeds, e.g. --seeds 0 1 2 -> the model is trained once per seed
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Train Breed Classifier")
+
+    parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
+    parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
+    
+    parser.add_argument("--use-detector", action="store_true", help="Enable Detector, creates det-box-file csv")
+    parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
+    
+    parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
+    parser.add_argument("--epochs", type=int, default=15)
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--lr", type=float, default=1e-4)
+    # Default is one seed (0): same behaviour as before, but now reproducible.
+    # For a fair model comparison use several seeds and compare the median.
+    parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="e.g. --seeds 0 1 2")
+    parser.add_argument("--dataset-norm-type", type=str, default="imagenet", choices=DATASET_NORMS)
+
+    # MLflow flags
+    parser.add_argument("--mlflow", action="store_true", help="Enable MLflow tracking")
+    parser.add_argument("--experiment-name", type=str, default="breed-classification")
+    parser.add_argument("--run-name", type=str, default="baseline_run")
+
+    return parser.parse_args()
+
+
+# --- Helpers ---
+
+def set_seed(seed: int):
+    # Every random thing in training gets the same seed:
+    # weight initialisation, dropout, shuffling (python, numpy and torch random number generators).
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)          # CPU (and MPS)
+    torch.cuda.manual_seed_all(seed) # all NVIDIA GPUs (does nothing without CUDA)
+
+    # cuDNN picks the fastest algorithm by default, which can change results a little bit.
+    # These two lines make it always use the same algorithm (a bit slower, but reproducible).
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+
+
+def get_git_commit() -> str:
+    try:
+        return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"]).decode().strip()
+    except Exception:
+        return "unknown"
+
+
+def check_mlflow(use_mlflow: bool) -> bool:
+    # Checks if --mlflow is set and properly configured in .venv and .env.
+    if not use_mlflow:
+        return False
+    if mlflow is None:
+        print("[WARNING] --mlflow is set, but 'mlflow' is not installed in .venv. Running locally instead.")
+        return False
+    if not os.getenv("MLFLOW_TRACKING_URI"):
+        print("[WARNING] --mlflow is set, but MLFLOW_TRACKING_URI is missing in .env. Running locally instead.")
+        return False
+    return True
+
+
+def get_process_metrics(device: torch.device) -> dict:
+    # CPU % and RAM (in MB)
+    metrics = {
+        "proc/cpu_percent": process.cpu_percent(interval=None) / psutil.cpu_count(),
+        "proc/ram_mb": process.memory_info().rss / (1024 ** 2),
+    }
+
+    # VRAM (only when running on CUDA)
+    if device.type == "cuda":
+        metrics["proc/gpu_mem_allocated_mb"] = torch.cuda.memory_allocated(device) / (1024 ** 2)
+        metrics["proc/gpu_mem_peak_mb"] = torch.cuda.max_memory_allocated(device) / (1024 ** 2)
+        torch.cuda.reset_peak_memory_stats(device) # Reset peak per epoch
+
+    # Apple GPU MPS
+    elif device.type == "mps":
+        metrics["proc/gpu_mem_allocated_mb"] = torch.mps.current_allocated_memory() / (1024 ** 2)
+        metrics["proc/gpu_mem_driver_mb"] = torch.mps.driver_allocated_memory() / (1024 ** 2)
+
+    return metrics
+
+
+# --- Train & Eval Steps ---
+
+def train_one_epoch(model, train_loader, optimizer, criterion, device) -> float:
+    model.train()
+    total_loss = 0.0
+
+    for images, labels in tqdm(train_loader, desc="Train", leave=False): # leave=False removes the progress bar (optional)
+        labels = to_training_labels(labels) # official label -1 -> index 20, CrossEntropyLoss needs labels >= 0
+        images = images.to(device)
+        labels = labels.to(device)
+
+        optimizer.zero_grad()
+        pred = model(images)
+        loss = criterion(pred, labels)
+        loss.backward()
+        optimizer.step()
+
+        total_loss += loss.item() * labels.size(0) # Multiply by size of batch to get the loss back to a total sum of the batch (eg Batch size 32, but last batch is only 6, these 6 images would have higher impact)
+
+    return total_loss / len(train_loader.dataset) # Divide Loss by length of dataset to remove the scaling we just did above
+
+
+def evaluate(model, val_loader, criterion, device) -> tuple[float, float, float, list, list]:
+    model.eval()
+    total_loss = 0.0
+    all_preds = []
+    all_labels = []
+
+    with torch.no_grad():
+        for images, labels in tqdm(val_loader, desc="Val  ", leave=False):
+            labels = to_training_labels(labels) # official label -1 -> index 20
+            images = images.to(device)
+            labels = labels.to(device)
+
+            pred = model(images)
+            loss = criterion(pred, labels)
+            total_loss += loss.item() * labels.size(0) # Same as in train_one_epoch
+
+            predicted_classes = pred.argmax(dim=1)
+            all_preds.extend(predicted_classes.cpu().tolist()) # Moves tensore from GPU back to RAM (cpu) and convert to normal list
+            all_labels.extend(labels.cpu().tolist())
+
+    val_loss = total_loss / len(val_loader.dataset)
+    correct = sum(p == y for p, y in zip(all_preds, all_labels)) # Get the amount of correct predicted labels
+    val_acc = correct / len(all_labels) # Convert to 0-1
+    val_f1 = f1_score(all_labels, all_preds, average="macro", zero_division=0)
+    val_recall = recall_score(all_labels, all_preds, average="macro", zero_division=0)
+    val_precision = precision_score(all_labels, all_preds, average="macro", zero_division=0)
+
+    return val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels
+
+
+def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
+    # 1. Loss curve
+    plt.figure()
+    plt.plot(train_losses, label="Train Loss")
+    plt.plot(val_losses, label="Val Loss")
+    plt.xlabel("Epoch")
+    plt.ylabel("Loss")
+    plt.legend()
+    plt.savefig(out_dir / "loss_curve.png", bbox_inches="tight")
+    plt.close()
+
+    labels_names = CLASSES + ["REJECT"]
+    label_ids = list(range(NUM_CLASSES))
+
+    # 2. Confusion matrix
+    # visual grid (heatmap) comparing model predicted labels against the true labels
+    cm = confusion_matrix(y_true, y_pred, labels=label_ids)
+    fig, ax = plt.subplots(figsize=(10, 8))
+    disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=labels_names)
+    disp.plot(ax=ax, xticks_rotation=45, colorbar=False)
+    fig.savefig(out_dir / "confusion_matrix.png", bbox_inches="tight")
+    plt.close(fig)
+    
+    # safe confusion matrix normalized from 0-1
+    # 1. Raw counts version
+    cm_norm = confusion_matrix(y_true, y_pred, labels=label_ids, normalize="true")
+    fig, ax = plt.subplots(figsize=(10, 8))
+    disp_norm = ConfusionMatrixDisplay(
+        confusion_matrix=cm_norm, display_labels=labels_names
+    )
+    disp_norm.plot(ax=ax, xticks_rotation=45, colorbar=False, values_format=".2f", text_kw={"fontsize": 6})
+    fig.savefig(out_dir / "confusion_matrix_normalized.png", bbox_inches="tight")
+    plt.close(fig)
+
+
+# --- Main Training Loop ---
+
+def run_detector(data_dir: Path, det_box_file: Path, device):
+    # Runs the YOLO detector on train/ and val/ and saves the boxes as csv (det_box_file) in each subfolder.
+    # Called only ONCE in main() (not once per seed), because the boxes are the same for every seed.
+    print("Running all images through detector. Please wait ...")
+    for subdir in ["train", "val"]:
+        imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
+        detected_boxes_list = detect_animals(imgs_arr, device, 1)
+        sorted_boxes = crop_and_organize(detected_boxes_list)
+        save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
+    print(f"Done, created {det_box_file}.")
+
+
+def train(
+        data_dir: Path, 
+        model_name: str, 
+        det_box_file, 
+        out_dir: Path, 
+        epochs: int, 
+        batch_size: int, 
+        lr: float, 
+        enable_mlflow: bool, 
+        experiment_name: str, 
+        run_name: str, 
+        seed: int,
+        dataset_norm_type: str,
+    ) -> dict:
+    # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
+    set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
+
+    device = get_device() # cuda (NVIDIA) -> mps (Mac) -> cpu
+    print(f"Device: {device} | Seed: {seed}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    use_mlflow = check_mlflow(enable_mlflow)
+    
+    train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed, norm=dataset_norm_type)
+
+    model = MODELS[model_name]()
+
+    model = model.to(device)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    criterion = nn.CrossEntropyLoss()  # Applies softmax internally, so model outputs raw logits
+
+    # Setup MLflow run if available, otherwise use an empty context
+    if use_mlflow:
+        mlflow.set_experiment(experiment_name)
+        # mlflow.set_system_metrics_sampling_interval(5) # Default is 10sec
+        run_context = mlflow.start_run(run_name=run_name, log_system_metrics=True)
+    else:
+        run_context = nullcontext()
+
+    with run_context:
+        if use_mlflow:
+            mlflow.log_params({
+                "epochs": epochs,
+                "batch_size": batch_size,
+                "lr": lr,
+                "model": model_name,
+                "det_box_file": det_box_file or "none (whole images)",
+                "seed": seed,
+                "dataset": data_dir.name,
+                "dataset_norm_type": dataset_norm_type,
+                "cpu_count": psutil.cpu_count(),
+            })
+            mlflow.set_tags({
+                "git_commit": get_git_commit(),
+                "author": os.getenv("MLFLOW_TRACKING_USERNAME", "unknown"),
+                "device": torch.cuda.get_device_name(0) if device.type == "cuda" else device.type,
+            })
+
+        best_val_f1 = 0.0
+        best_val_acc = 0.0  # accuracy of the epoch with the best F1
+        best_epoch = 0
+        train_losses = []
+        val_losses = []
+
+        for epoch in range(epochs):
+            train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
+            val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
+
+            train_losses.append(train_loss)
+            val_losses.append(val_loss)
+
+            print(
+                f"Epoch {epoch + 1}/{epochs} | "
+                f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | "
+                f"Acc: {val_acc * 100:.2f}% | Macro-F1: {val_f1:.4f} | "
+                f"Macro-Revall: {val_recall} | Macro-Precision: {val_precision}"
+            )
+
+            if use_mlflow:
+                mlflow.log_metrics(
+                    {"train/train_loss": train_loss, "train/val_loss": val_loss, "train/val_acc": val_acc, 
+                     "train/val_f1": val_f1, "train/val_recall": val_recall, "train/val_precision": val_precision},
+                    step=epoch,
+                )
+                mlflow.log_metrics(get_process_metrics(device), step=epoch)
+
+            # Save best model weights
+            if val_f1 > best_val_f1 and epoch > 10:
+                best_val_f1 = val_f1
+                best_val_acc = val_acc
+                best_epoch = epoch + 1
+                best_model_path = out_dir / "best_model.pth"
+                torch.save(model.state_dict(), best_model_path)
+                mlflow.log_metrics(
+                    {"train/best_val_f1": best_val_f1, "train/best_val_acc": best_val_acc},
+                    step=epoch,
+                )
+
+        # Save plots locally and optionally upload to MLflow
+        save_plots(train_losses, val_losses, all_labels, all_preds, out_dir)
+        if use_mlflow:
+            print("\nUploading Data to MLFlow Server. Please wait ...")
+            mlflow.log_artifact(str(out_dir / "loss_curve.png"), artifact_path="plots")
+            mlflow.log_artifact(str(out_dir / "confusion_matrix.png"), artifact_path="plots")
+            mlflow.log_artifact(str(out_dir / "confusion_matrix_normalized.png"), artifact_path="plots")
+            # Save best model weights (only after epochs finished to not slow down training)
+            mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
+            mlflow.log_params({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
+
+    return {"seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
+
+
+def main():
+    args = parse_args()
+    use_detector = args.use_detector
+
+    # Detector (runs once, before all seeds)
+    if use_detector and not args.det_box_file:
+        print("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
+        use_detector = False
+
+    if use_detector:
+        run_detector(args.data_dir, args.det_box_file, get_device())
+
+    results = []
+
+    # Train the same model once per seed. Every seed gets its own folder and MLflow run.
+    for seed in args.seeds:
+        print(f"\n===== {args.model} | seed {seed} =====")
+        result = train(
+            data_dir=args.data_dir,
+            model_name=args.model,
+            det_box_file=args.det_box_file,
+            out_dir=args.out_dir / f"s_{seed}",
+            epochs=args.epochs,
+            batch_size=args.batch_size,
+            lr=args.lr,
+            enable_mlflow=args.mlflow,
+            experiment_name=args.experiment_name,
+            run_name=f"{args.run_name}_s{seed}",
+            seed=seed,
+            dataset_norm_type=args.dataset_norm_type,
+        )
+        results.append(result)
+
+    # Summary over all seeds: the median is used to compare models
+    # (one lucky or unlucky seed does not change the median much)
+    f1_scores = [r["best_val_f1"] for r in results]
+    acc_scores = [r["best_val_acc"] for r in results]
+
+    print(f"\n===== Summary {args.model} ({len(results)} seeds) =====")
+    for r in results:
+        print(f"Seed {r['seed']}: best epoch {r['best_epoch']} | Acc {r['best_val_acc'] * 100:.2f}% | Macro-F1 {r['best_val_f1']:.4f}")
+    print(f"Median Acc: {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1: {statistics.median(f1_scores):.4f}")
+    if len(results) > 1:
+        # spread between the seeds: if two models differ less than this, the difference is probably just noise
+        print(f"Range Acc: {(max(acc_scores) - min(acc_scores)) * 100:.2f} percentage points")
+
+    summary_df = pd.DataFrame(results)
+    summary_df.to_csv(args.out_dir / "seed_summary.csv", index=False)
+    print(f"Saved: {args.out_dir / 'seed_summary.csv'}")
+
+
+if __name__ == "__main__":
+    main()

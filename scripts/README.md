@@ -10,7 +10,7 @@ python -m scripts.train --data-dir data/output/dataset_mini_v2 --model mlp --epo
 python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 20 --mlflow --run-name scratch_v0
 
 # 3. Run with detector
-python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 20 --use-detector --det-box-file boxes.csv
+python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 20 --detector yolo26x --det-box-file boxes.csv
 
 # 3. Multi Train
 python -m scripts.multi_train --run-slurm
@@ -24,7 +24,7 @@ mkdir -p runs/logs
 # Install Python venv and all requirements.txt
 
 # 1. Submit your training job to the cluster
-sbatch scripts/train_job.sh --data-dir data/dataset_v2 --model mlp --epochs 20 --lr 1e-3 --mlflow --run-name scratch_v0 --use-detector --det-box-file boxes.csv
+sbatch scripts/train_job.sh --data-dir data/dataset_v2 --model mlp --epochs 20 --lr 1e-3 --mlflow --run-name scratch_v0 --detector yolo26x --det-box-file boxes.csv
 
 # 2. Check if your job is PENDING (PD) or RUNNING (R) and which node it got
 squeue -u $USER

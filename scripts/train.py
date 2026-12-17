@@ -38,6 +38,7 @@ import matplotlib.pyplot as plt
 from sklearn.metrics import f1_score, recall_score, precision_score, confusion_matrix, ConfusionMatrixDisplay
 from tqdm import tqdm
 from dotenv import load_dotenv
+from ultralytics import YOLO
 
 try:
     import mlflow
@@ -266,13 +267,14 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 
 # --- Main Training Loop ---
 
-def run_detector(data_dir: Path, det_box_file: Path, device):
+def run_detector(data_dir: Path, det_box_file: Path, device, detector):
     # Runs the YOLO detector on train/ and val/ and saves the boxes as csv (det_box_file) in each subfolder.
     # Called only ONCE in main() (not once per seed), because the boxes are the same for every seed.
+    detector_model = YOLO(f"{detector}.pt")
     print("Running all images through detector. Please wait ...")
     for subdir in ["train", "val"]:
         imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
-        detected_boxes_list = detect_animals(imgs_arr, device, 1)
+        detected_boxes_list = detect_animals(imgs_arr, device, 1, detector_model)
         sorted_boxes = crop_and_organize(detected_boxes_list)
         save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
     print(f"Done, created {det_box_file}.")
@@ -403,7 +405,7 @@ def main():
         use_detector = False
 
     if use_detector:
-        run_detector(args.data_dir, args.det_box_file, get_device())
+        run_detector(args.data_dir, args.det_box_file, get_device(), args.detector)
 
     results = []
 

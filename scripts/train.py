@@ -101,6 +101,8 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 # --optimizer (optional): adam (default, baseline), adamw, sgd
 # --weight-decay (optional): pulls weights towards 0 in every step, good against overfitting
 # --cosine-warmup (optional): number of warmup epochs for the cosine scheduler (e.g. 3); not set = fixed lr as before
+# --label-smoothing (optional): softens the target labels (e.g. =0.1 leads to ~90% for the correct class instead of 100%),
+#                               so the model gets less overconfident -> good against overfitting
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
@@ -125,6 +127,10 @@ def parse_args() -> argparse.Namespace:
                         help="0 = no weight decay (baseline). Typical: adamw 0.01-0.05, sgd 1e-4 to 5e-4. Ignored for adam.")
     parser.add_argument("--cosine-warmup", type=int, default=None,
                     help="cosine scheduler with this many warmup epochs (e.g. 3, 0 = no warmup); not set = fixed lr as before")
+    #label smoothing: the target is no longer 100% for the correct class and 0% for all others, bit a little bit spread evenly over classes 
+    #(depending on smoothing value)
+    parser.add_argument("--label-smoothing", type=float, default=0.0,
+                        help="0 = no label smoothing (hard labels, baseline). Typical: 0.1, useful range ca. 0.05-0.2")
     
     # Default is one seed (0): same behaviour as before, but now reproducible.
     # For a fair model comparison use several seeds and compare the median.
@@ -337,7 +343,8 @@ def train(
         dataset_norm_type: str = "imagenet",
         optimizer_name: str = "adam",
         weight_decay: float = 0.0, 
-        cosine_warmup: int=None
+        cosine_warmup: int=None,
+        label_smoothing: float = 0.0
     ) -> dict:
     # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
     set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
@@ -376,7 +383,8 @@ def train(
     else:
         scheduler = None
 
-    criterion = nn.CrossEntropyLoss()  # Applies softmax internally, so model outputs raw logits
+    # Applies softmax internally, so model outputs raw logits, label_smoothin against overfitting
+    criterion = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
 
     # Setup MLflow run if available, otherwise use an empty context
     if use_mlflow:
@@ -401,7 +409,8 @@ def train(
                 "cpu_count": psutil.cpu_count(),
                 "weight_decay": weight_decay,
                 "optimizer": optimizer_name,
-                "cosine_warmup": cosine_warmup if cosine_warmup is not None else "none (no scheduler)"
+                "cosine_warmup": cosine_warmup if cosine_warmup is not None else "none (no scheduler)",
+                "label_smoothing": label_smoothing
             })
             mlflow.set_tags({
                 "git_commit": get_git_commit(),
@@ -502,7 +511,8 @@ def main():
             detector=args.detector,
             optimizer_name=args.optimizer,
             weight_decay=args.weight_decay,
-            cosine_warmup=args.cosine_warmup
+            cosine_warmup=args.cosine_warmup,
+            label_smoothing=args.label_smoothing
         )
         results.append(result)
 

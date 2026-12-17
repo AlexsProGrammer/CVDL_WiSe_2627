@@ -88,7 +88,7 @@ class AnimalDataset(torch.utils.data.Dataset):
 
         Returns:
             tuple:
-                - torch.Tensor: Image of shape (3, CROP_SIZE, CROP_SIZE),
+                - torch.Tensor: Image of shape (3, IMAGE_SIZE, IMAGE_SIZE),
                   normalised with the chosen norm ('simple': [-1, 1], 'imagenet': ca. [-2.1, 2.6]).
                 - int: Class label as stored in labels.csv, in {-1, 0, ..., 19}
                   (-1 = no target breed).

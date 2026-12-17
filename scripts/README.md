@@ -13,7 +13,27 @@ python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 2
 python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 20 --use-detector --det-box-file boxes.csv
 
 # 3. Multi Train
-python -m scripts.multi_train
+python -m scripts.multi_train --run-slurm
+```
+
+### Train on LMU CIP (Slurm)
+
+```bash
+# Create log dir
+mkdir -p runs/logs
+# Install Python venv and all requirements.txt
+
+# 1. Submit your training job to the cluster
+sbatch scripts/train_job.sh --data-dir data/dataset_v2 --model mlp --epochs 20 --lr 1e-3 --mlflow --run-name scratch_v0 --use-detector --det-box-file boxes.csv
+
+# 2. Check if your job is PENDING (PD) or RUNNING (R) and which node it got
+squeue -u $USER
+
+# 3. Watch live console output while logged in (Ctrl+C stops watching without killing the job)
+tail -f slurm-<JOB_ID>.out
+
+# 4. Cancel a job if you spot a bug early
+scancel <JOB_ID>
 ```
 
 ### Seeds (for fair model comparison)
@@ -98,8 +118,36 @@ priority,folder_name,max_share
 ...
 ```
 
-#### Analyse Metadata
+## Docs for Dataset Creation
 
-```
-python -m scripts.analyser_metadata --metadata-csv data/output/main/metadata.csv
-```
+#### Images.cv
+Put all images from Images.cv dataset into one folder. You get a zip with a train, test and val folder. Here you have to put all the images into one folder.
+
+Also each image.cs link has for one animal breed all the images. For easier loading with my analyser_eda i put all the combined images into one parent folder that i called Imagescv and all subfolders with the images in them I called after the breeds (use for breed names the offical ones from inference.py).
+
+#### Wikipedia Common Images
+Similar like Images.cv but with a little more work. Here I downloaded each img and put it in a folder with the breeds name. After which I put each of the subfolder in one parent folder, that i called wikipediacommonimages.
+
+#### Pipeline to create a dataset
+
+1. Analayse each dataset with the analyser_eda.py script. Here use the --unified-export flag to export dataset into a unified format. Some Datasets like oxford or imagescv use folders or prefixes for the breed names instead of a lables.csv file. But we need a format where a fodler has all animals inside them with a labels.csv with the correct labels and filename in it. Here it will export a folder called processed into eda_output/. This folder needs to be renamed, so it wont get overwritten by the next dataset. This step has to be repeated for all datasets.
+
+    --format:
+
+    folder: Stanford Dogs, Tsinghua Dogs, CatBreedsRefined, Animals-10, Images.cv, WikipediaCommonImages
+
+    prefix: Oxford-IIIT
+
+2. The analyser_eda.py script also has a --only-reject flag which exports images that are not in our breeds. Default (without this flag) it will export only images that are in our 20 breeds. But because we also need -1 images you need to use the --only-reject flag. This is applied to eg the oxford dataset to extract breeds that are not in our 20 breeds. And also for Animals-10 and MSCoco which has only -1 images in it. With this flag you also get a folder processed in eda_output/ with a labels.csv inside with -1 everywhere, rename it as well.
+
+3. Next move all the unified renamed folders into eg data/unified/. Create in data/unified/ a text file you call hirachy.csv, edit it with a text editor (NOT Excel, because excel uses formating and we need raw csv). The hirachy.csv file has 3 columns priority,folder_name,max_share.
+
+	priority: sets the priority which dataset should be used first to fill our 550 breed images. Here I sorted them after quality eg I trust oxford and standford that they have much higher quality images (this is only an assumption, every other dataset can be the same quality or even higher, but I trust the University ones more).
+
+	folder_name: the exact folder name you used in the data/unified/ folder. This is important if the folder name is wrong the dataset wont be used.
+
+	max_share: The amount that should be used. 1.0 means use all of the images out of this dataset. Normaly you can set them always to 1.0 cause most dataset dont have enought images to fill all available slots. But for -1 reject here we have to many images. Therefore here you have to set a max_share, eg mscoco has thousands of images, if you set mscoco to 1.0 all images will be random objects and no other animals or other cat or dog breeds are used. But check also the amount of possible images. Here check with analyser_eda how many images per breeds (it also shows non target breeds counts), so that we have enough share to fill the hole 1600 needed images. I would recommend to set the priority for oxford_negatives and animals-10 to 1 and have the share high. Set the priority of coco_negatives lower eg 2 and have the max_share at 1.0. This should allow that all most negatives are other breeds and animals, and only the rest of the space is filled by mscoco negatives. For a better feeling how many images we have in the different -1 catgories check the amount of images in the unified folders of the -1 categories.
+
+	An example for hirachy.csv is in scirpts/README.md (above).
+
+4. As soon as you have all your datasets unified (means images in one folder with a labels.csv in the same folder with all the labels for each image name), then you can use the build_dataset.py. This scirpt combines each of the unified datasets using the hirachy.csv file. It also checks the images for duplicates using 16x16 greyscale hash. It first loads all images, then checks for duplicates and removes them, then uses the priority and max_share to combine them in one dataset. At the end it exports it as a dataset_vX and a dataset_mini_vX in data/output/. These are the finished dataset in the big and small variant both with a train/ and val/ subfolder inside them. The newest feature I added is the --hqf flag which allow to use highest quality images first. Because i thought the higher resolutoin the better, cause after cropping the image gets smaller and the worst case would be to have cropped image with very low resolution. The second new feature is the --filter-small, this filters all images where both edges are smaller than 224px. Unfortunatly some images are only a 100 or 64px these are to low resolution to crop them with a box. This is also the reason why I added so many Wikipedia Common Images afterwards to fill in the gaps of images that where to small. I would recommend setting both --hqf and --filter-small flag to have the highest quality dataset possible.

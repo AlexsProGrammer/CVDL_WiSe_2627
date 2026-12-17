@@ -16,6 +16,10 @@ runs/*
 # Temp scirpts
 scripts/analyser_unified.py
 scripts/duplicate_check.py
+scripts/analyser_metadata.py
+scripts/det_boxes_visualizer.py
+src/test_computer_vision_yolo.py
+.temp/
 
 
 # ---

@@ -190,7 +190,7 @@ def get_process_metrics(device: torch.device) -> dict:
 
     return metrics
 
-def get_optimizer(name, parameters, lr, weight_decay):
+def get_optimizer(name: str, parameters, lr: float, weight_decay: float):
     """Create the optimizer for training.
 
     Args:
@@ -217,7 +217,7 @@ def get_optimizer(name, parameters, lr, weight_decay):
 
 # --- Train & Eval Steps ---
 
-def train_one_epoch(model, train_loader, optimizer, criterion, device) -> float:
+def train_one_epoch(model, train_loader, optimizer, criterion, device: torch.device) -> float:
     model.train()
     total_loss = 0.0
 
@@ -237,7 +237,7 @@ def train_one_epoch(model, train_loader, optimizer, criterion, device) -> float:
     return total_loss / len(train_loader.dataset) # Divide Loss by length of dataset to remove the scaling we just did above
 
 
-def evaluate(model, val_loader, criterion, device) -> tuple[float, float, float, list, list]:
+def evaluate(model, val_loader, criterion, device: torch.device) -> tuple[float, float, float, list, list]:
     model.eval()
     total_loss = 0.0
     all_preds = []
@@ -267,7 +267,7 @@ def evaluate(model, val_loader, criterion, device) -> tuple[float, float, float,
     return val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels
 
 
-def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
+def save_plots(train_losses: list, val_losses: list, y_true, y_pred, out_dir: Path):
     # 1. Loss curve
     plt.figure()
     plt.plot(train_losses, label="Train Loss")
@@ -304,7 +304,7 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 
 # --- Main Training Loop ---
 
-def run_detector(data_dir: Path, det_box_file: Path, device, detector):
+def run_detector(data_dir: Path, det_box_file: Path, device: torch.device, detector: str) -> None:
     # Runs the YOLO detector on train/ and val/ and saves the boxes as csv (det_box_file) in each subfolder.
     # Called only ONCE in main() (not once per seed), because the boxes are the same for every seed.
     detector_model = YOLO(f"{detector}.pt")
@@ -359,6 +359,7 @@ def train(
         run_context = nullcontext()
 
     with run_context:
+        print(run_context)
         if use_mlflow:
             mlflow.log_params({
                 "epochs": epochs,
@@ -433,7 +434,7 @@ def train(
                 mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
                 mlflow.log_params({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
 
-    return {"seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
+    return {"run-id": None, "seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
 
 
 def main():

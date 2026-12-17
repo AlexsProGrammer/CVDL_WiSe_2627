@@ -86,11 +86,11 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def create_run_name(model_name):
+def create_run_name(model_name: str) -> str:
     return f"{model_name}_e{default_epochs}_b{default_batch_size}_lr{run_name_lr_str}_d{default_detector_model}_v{version}"
     
 
-def create_slurm_job(run):
+def create_slurm_job(run: dict) -> str:
     run["seeds"] = run.get("seeds", [])
     print(f"Run in Slurm Mode. Seeds {run.get("seeds", [])} are all run after each other")
     
@@ -131,8 +131,11 @@ def create_slurm_job(run):
     )
     return res.stdout.strip()  # --parsable returns ONLY the clean numeric ID (e.g., "123456")
 
+def create_local_run(run: dict) -> None:
+    pass
 
-def create_detector_csv(data_dir: Path, det_box_file: Path, enable_detector: bool, default_detector_model: str):
+
+def create_detector_csv(data_dir: Path, det_box_file: Path, enable_detector: bool, default_detector_model: str) -> None:
     # If detector is set create boxes.csv
     if enable_detector and not det_box_file:
         print("[Warning] enable_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
@@ -140,12 +143,9 @@ def create_detector_csv(data_dir: Path, det_box_file: Path, enable_detector: boo
 
     if enable_detector:
         run_detector(data_dir, det_box_file, get_device(), default_detector_model)
-    
-    return enable_detector
 
 
-
-def run_multi_train(run_slurm: bool = False):
+def run_multi_train(run_slurm: bool = False) -> None:
     if run_slurm and len(models_to_train) > 10:
         print("[ERROR]: Cant run more than 10 ")
     job_ids = []

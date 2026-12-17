@@ -351,15 +351,17 @@ def train(
     criterion = nn.CrossEntropyLoss()  # Applies softmax internally, so model outputs raw logits
 
     # Setup MLflow run if available, otherwise use an empty context
+    run_id = None
     if use_mlflow:
         mlflow.set_experiment(experiment_name)
         # mlflow.set_system_metrics_sampling_interval(5) # Default is 10sec
         run_context = mlflow.start_run(run_name=run_name, log_system_metrics=True)
+        run_id = run_context.info.run_id
     else:
         run_context = nullcontext()
 
     with run_context:
-        print(run_context)
+        print(run_id)
         if use_mlflow:
             mlflow.log_params({
                 "epochs": epochs,
@@ -432,9 +434,9 @@ def train(
             # Save best model weights (only after epochs finished to not slow down training)
             if best_model_path:
                 mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
-                mlflow.log_params({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
+                mlflow.log_params({"best_val_f1": f"{best_val_f1:.2f}", "best_val_acc_percent": f"{best_val_acc * 100:.2f}"})
 
-    return {"run-id": None, "seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
+    return {"run-id": run_id, "seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
 
 
 def main():
@@ -479,12 +481,22 @@ def main():
     acc_scores = [r["best_val_acc"] for r in results]
 
     print(f"\n===== Summary {args.model} ({len(results)} seeds) =====")
+    acc_median = statistics.median(acc_scores)
+    f1_median = statistics.median(f1_scores)
+    acc_range_points = max(acc_scores) - min(acc_scores)
     for r in results:
         print(f"Seed {r['seed']}: best epoch {r['best_epoch']} | Acc {r['best_val_acc'] * 100:.2f}% | Macro-F1 {r['best_val_f1']:.4f}")
-    print(f"Median Acc: {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1: {statistics.median(f1_scores):.4f}")
+        # Safe medians also in run on mlflow
+        if args.mlflow and len(results) > 1:
+            client = mlflow.tracking.MlflowClient()
+            client.log_param(r['run-id'], "Summary_Seeds_acc_median", f"{acc_median:.2f}")
+            client.log_param(r['run-id'], "Summary_Seeds_f1_median", f"{f1_median:.2f}")
+            client.log_param(r['run-id'], "Summary_Seeds_acc_range_percent_points", f"{acc_range_points * 100:.2f}")
+        
+    print(f"Median Acc: {acc_median * 100:.2f}% | Median Macro-F1: {f1_median:.4f}")
     if len(results) > 1:
         # spread between the seeds: if two models differ less than this, the difference is probably just noise
-        print(f"Range Acc: {(max(acc_scores) - min(acc_scores)) * 100:.2f} percentage points")
+        print(f"Range Acc: {acc_range_points * 100:.2f} percentage points")
 
     summary_df = pd.DataFrame(results)
     summary_df.to_csv(args.out_dir / "seed_summary.csv", index=False)

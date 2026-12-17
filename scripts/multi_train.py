@@ -1,6 +1,5 @@
 # Run the training loop multiple times with different models or different parameters
 
-import statistics
 from pathlib import Path
 import argparse
 import subprocess

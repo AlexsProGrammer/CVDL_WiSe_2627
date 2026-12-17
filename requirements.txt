@@ -9,3 +9,6 @@ tqdm
 ipykernel
 mlflow==2.17.2
 python-dotenv
+ultralytics
+psutil
+nvidia-ml-py

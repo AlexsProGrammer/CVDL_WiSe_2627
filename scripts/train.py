@@ -100,6 +100,7 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 # --seeds (optional): one or more seeds, e.g. --seeds 0 1 2 -> the model is trained once per seed
 # --optimizer (optional): adam (default, baseline), adamw, sgd
 # --weight-decay (optional): pulls weights towards 0 in every step, good against overfitting
+# --cosine-warmup (optional): number of warmup epochs for the cosine scheduler (e.g. 3); not set = fixed lr as before
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
@@ -119,9 +120,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-4)
-    #if adamw is called with weight-decay=0, it works like adam
-    parser.add_argument("--weight-decay", type=float, default=0.0, help="0 = no weight decay (baseline). Typical: adamw 0.01-0.05, sgd 1e-4 to 5e-4. Ignored for adam.")
-
+    #if adamw is called with weight-decay=0 (default), it works like adam
+    parser.add_argument("--weight-decay", type=float, default=0.0, 
+                        help="0 = no weight decay (baseline). Typical: adamw 0.01-0.05, sgd 1e-4 to 5e-4. Ignored for adam.")
+    parser.add_argument("--cosine-warmup", type=int, default=None,
+                    help="cosine scheduler with this many warmup epochs (e.g. 3, 0 = no warmup); not set = fixed lr as before")
+    
     # Default is one seed (0): same behaviour as before, but now reproducible.
     # For a fair model comparison use several seeds and compare the median.
     parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="e.g. --seeds 0 1 2")
@@ -329,11 +333,11 @@ def train(
         experiment_name: str, 
         run_name: str, 
         seed: int,
-        dataset_norm_type: str,
         detector: str,
         dataset_norm_type: str = "imagenet",
         optimizer_name: str = "adam",
-        weight_decay: float = 0.0
+        weight_decay: float = 0.0, 
+        cosine_warmup: int=None
     ) -> dict:
     # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
     set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
@@ -349,6 +353,29 @@ def train(
 
     model = model.to(device) 
     optimizer = get_optimizer(optimizer_name, model.parameters(), lr=lr, weight_decay=weight_decay)
+
+    #scheduler: changes the lr of the optimizer once per epoch (until now the lr was fixed during training)
+    #with --cosine-warmup the lr goes through two phases:
+    # 1. warmup: lr rises from 10% to 100% -> small steps at the start, while weights are random and gradients unstable
+    # 2. cosine: lr sinks smoothly to 1e-5 -> big steps first to get close to a good solution, small steps at the end to fine-tune
+    #--cosine-warmup 0 -> only cosine, no warmup | not set (None) -> no scheduler, fixed lr as before
+    if cosine_warmup != None:
+        #cosine: lowers the lr along half a cosine curve from lr to eta_min=1e-5 (minimum lr at the end)
+        #T_max = number of epochs the decrease lasts (all epochs after the warmup)
+        cosine = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=(epochs - cosine_warmup), eta_min=1e-5)
+
+        if cosine_warmup == 0:
+            #no warmup: only cosine over all epochs
+            scheduler = cosine
+        else:
+            #warmup: multiplies the lr with a factor that rises evenly from start_factor=0.1 (10% of lr)
+            #to 1.0 (full lr) over total_iters=cosine_warmup epochs
+            warmup = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=0.1, total_iters=cosine_warmup)
+            #first warmup, then cosine; milestones = epoch in which it switches from warmup to cosine
+            scheduler = torch.optim.lr_scheduler.SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[cosine_warmup])
+    else:
+        scheduler = None
+
     criterion = nn.CrossEntropyLoss()  # Applies softmax internally, so model outputs raw logits
 
     # Setup MLflow run if available, otherwise use an empty context
@@ -373,7 +400,8 @@ def train(
                 "detector": detector,
                 "cpu_count": psutil.cpu_count(),
                 "weight_decay": weight_decay,
-                "optimizer": optimizer_name
+                "optimizer": optimizer_name,
+                "cosine_warmup": cosine_warmup if cosine_warmup is not None else "none (no scheduler)"
             })
             mlflow.set_tags({
                 "git_commit": get_git_commit(),
@@ -391,6 +419,10 @@ def train(
         for epoch in range(epochs):
             train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
             val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
+            
+            if scheduler is not None:
+                scheduler.step()   #update the lr once per epoch if scheduler is active
+
 
             train_losses.append(train_loss)
             val_losses.append(val_loss)
@@ -469,7 +501,8 @@ def main():
             dataset_norm_type=args.dataset_norm_type,
             detector=args.detector,
             optimizer_name=args.optimizer,
-            weight_decay=args.weight_decay
+            weight_decay=args.weight_decay,
+            cosine_warmup=args.cosine_warmup
         )
         results.append(result)
 

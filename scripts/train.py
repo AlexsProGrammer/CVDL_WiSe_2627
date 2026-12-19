@@ -462,26 +462,29 @@ def train(
                 )
                 mlflow.log_metrics(get_process_metrics(device), step=epoch)
 
-            # Save best model weights, if there was (significant = min_delta) improvement 
-            if val_f1 > best_val_f1 + min_delta: 
-                best_val_f1 = val_f1
-                best_val_acc = val_acc
-                best_epoch = epoch + 1
-                best_model_path = out_dir / "best_model.pth"
-                torch.save(model.state_dict(), best_model_path)
-                if use_mlflow: 
-                    mlflow.log_metrics(
-                        {"train/best_val_f1": best_val_f1, "train/best_val_acc": best_val_acc},
-                        step=epoch,
-                    )
-                epochs_without_improvement = 0 #reset counter for early stopping, if improvement was there
-            else: 
-                epochs_without_improvement += 1 #if new f1 is not better -> start counting for early stopping
+            
+            # after a minimum of 10 epochs,
+            # Save the best model weights, if there was (significant = min_delta) improvement
+            if (epoch + 1) > 10: 
+                if val_f1 > best_val_f1 + min_delta: 
+                    best_val_f1 = val_f1
+                    best_val_acc = val_acc
+                    best_epoch = epoch + 1
+                    best_model_path = out_dir / "best_model.pth"
+                    torch.save(model.state_dict(), best_model_path)
+                    if use_mlflow: 
+                        mlflow.log_metrics(
+                            {"train/best_val_f1": best_val_f1, "train/best_val_acc": best_val_acc},
+                            step=epoch,
+                        )
+                    epochs_without_improvement = 0 #reset counter for early stopping, if improvement was there
+                else: 
+                    epochs_without_improvement += 1 #if new f1 is not better -> start counting for early stopping
 
             if patience is not None: #patience/Early Stopping optional
-                if epochs_without_improvement >= patience: #MY PATIENCE RUNS OUT! :D
+                if epochs_without_improvement >= patience: 
                     print(f'Early Stop after {epoch + 1} epochs due to no improvement for {epochs_without_improvement} epochs.')
-                    break
+                    break #MY PATIENCE RUNS OUT! :D
 
         # Save plots locally and optionally upload to MLflow
         save_plots(train_losses, val_losses, all_labels, all_preds, out_dir)

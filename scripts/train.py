@@ -52,6 +52,8 @@ from src.models import (NUM_CLASSES, get_device, to_training_labels,
                         MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
                         efficientnet_b0, convnext_atto, convnext_tiny)
 
+from src.Focalloss import FocalLoss
+
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
 
 process = psutil.Process(os.getpid()) # Get Process PID
@@ -304,7 +306,9 @@ def train(
 
     model = model.to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-    criterion = nn.CrossEntropyLoss()  # Applies softmax internally, so model outputs raw logits
+    alpha = torch.ones(NUM_CLASSES)
+    alpha[20] = 0.5 # Reduce weight of REJECT class (index 20) to 0.5, so it has less impact on the loss and the model focuses more on the 20 breeds.
+    criterion = FocalLoss(gamma=2.0, alpha=alpha).to(device)  # Applies softmax internally, so model outputs raw logits
 
     # Setup MLflow run if available, otherwise use an empty context
     if use_mlflow:
@@ -326,6 +330,9 @@ def train(
                 "dataset": data_dir.name,
                 "dataset_norm_type": dataset_norm_type,
                 "cpu_count": psutil.cpu_count(),
+                "loss": "focal",
+                "gamma": criterion.gamma,
+                "alpha_reject": alpha[20].item(),
             })
             mlflow.set_tags({
                 "git_commit": get_git_commit(),

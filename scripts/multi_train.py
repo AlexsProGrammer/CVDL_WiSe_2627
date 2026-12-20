@@ -24,7 +24,7 @@ version = "0" # 0 = Scratch | 5 = Pretrained Weights
 
 enable_mlflow = True
 
-experiment_name = f"breed-classification-d{default_detector_model}-v{version}"
+experiment_name = f"breed-classification-d{default_detector_model}-{default_dataset_dir.name}-v{version}"
 default_epochs = 80
 default_batch_size = 32
 default_lr = 1e-3

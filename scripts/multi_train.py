@@ -47,6 +47,7 @@ models_to_train = [
         # "detector": "none"      # Never set detector here, only enable it globaly above with enable_detector
         # "det-box-file": boxes.csv
         # "seeds": [0, 1, 2]
+        # "time": "04:00:00"      # Custom sbatch run time, default is 4 hours set in the train_job.sh
     },
     {
         "model": "lenet",
@@ -74,6 +75,7 @@ models_to_train = [
     },
     {
         "model": "convnext_tiny",
+        "time": "20:00:00"
     },
 ]
 
@@ -122,12 +124,16 @@ def build_cli_args(run: dict) -> list[str]:
 def create_slurm_job(run: dict) -> str:
     run["seeds"] = run.get("seeds", [])
     print(f"Run in Slurm Mode. Seeds {run.get("seeds", [])} are all run after each other")
+    slurm_time = run.pop("time", None)
     
     # 1. Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
     cli_args = build_cli_args(run)
 
     # 2. Build command cleanly without empty strings ""
-    cmd = ["sbatch", "--parsable", str(JOB_SCRIPT)]
+    cmd = ["sbatch"]
+    if slurm_time:
+        cmd.append(f"--time={slurm_time}")
+    cmd.extend(["--parsable", str(JOB_SCRIPT)])
     cmd.extend(cli_args)
 
     # 3. Run with cwd=PROJECT_ROOT so $SLURM_SUBMIT_DIR and runs/logs always point to root/
@@ -143,7 +149,8 @@ def create_slurm_job(run: dict) -> str:
 def create_local_run(run: dict) -> None:
     run["seeds"] = run.get("seeds", [])
     print(f"Run in Local Mode. Seeds {run['seeds']} are all run after each other")
-
+    _ = run.pop("time", None) # Remove time from run, otherwise its added as args, which gives error in train.py scirpt
+    
     # sys.executable ensures it uses your active .venv Python!
     # Use ["-m", "src.train"] cause train.py is run as a module
     cmd = [sys.executable, "-m", "scripts.train"] 
@@ -189,6 +196,7 @@ def run_multi_train(run_slurm: bool = False) -> None:
         run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"))
         run["experiment-name"] = experiment_name
         run["detector"] = default_detector_model
+        run["time"] = item.get("time") if item.get("time") else None
         
         run["data-dir"]  = item.get("data-dir") if item.get("data-dir") else default_dataset_dir
         run["out-dir"] = item.get("out-dir") if item.get("out-dir") else (out_dir_folder / run.get("run-name"))

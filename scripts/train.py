@@ -273,7 +273,11 @@ def evaluate(model, val_loader, criterion, device) -> tuple[float, float, float,
             loss = criterion(pred, labels)
             total_loss += loss.item() * labels.size(0) # Same as in train_one_epoch
 
-            predicted_classes = pred.argmax(dim=1)
+            probabilities = torch.softmax(pred, dim=1)
+            confidence, predicted_classes = probabilities.max(dim=1)
+
+            threshold = 0.7
+            predicted_classes[confidence < threshold] = 20
             all_preds.extend(predicted_classes.cpu().tolist()) # Moves tensore from GPU back to RAM (cpu) and convert to normal list
             all_labels.extend(labels.cpu().tolist())
 

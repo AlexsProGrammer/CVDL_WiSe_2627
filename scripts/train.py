@@ -53,6 +53,8 @@ from src.models import (NUM_CLASSES, get_device, to_training_labels,
                         MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
                         efficientnet_b0, convnext_atto, convnext_tiny)
 
+from src.Focalloss import FocalLoss
+
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
 
 process = psutil.Process(os.getpid()) # Get Process PID
@@ -108,6 +110,7 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
+    parser.add_argument("--loss", choices=["focal", "cross_entropy"], default="focal", help="Loss function (label smoothing requires cross_entropy)")
 
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
@@ -328,7 +331,7 @@ def run_detector(data_dir: Path, det_box_file: Path, device, detector):
     print("Running all images through detector. Please wait ...")
     for subdir in ["train", "val"]:
         imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
-        detected_boxes_list = detect_animals(imgs_arr, device, 1, detector_model)
+        detected_boxes_list = detect_animals(imgs_arr, device, 1, detector_model, detector)
         sorted_boxes = crop_and_organize(detected_boxes_list)
         save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
     print(f"Done, created {det_box_file}.")
@@ -353,7 +356,8 @@ def train(
         cosine_warmup: int=None,
         label_smoothing: float = 0.0,
         patience: int = None,
-        min_delta: float = 0.0
+        min_delta: float = 0.0,
+        loss_name: str = "focal"
     ) -> dict:
     # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
     set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
@@ -392,8 +396,18 @@ def train(
     else:
         scheduler = None
 
-    # Applies softmax internally, so model outputs raw logits, label_smoothing against overfitting
-    criterion = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
+    if loss_name == "focal":
+        if label_smoothing != 0.0:
+            raise ValueError("Label smoothing requires --loss cross_entropy.")
+        alpha = torch.ones(NUM_CLASSES)
+        alpha[20] = 0.5
+        criterion = FocalLoss(gamma=2.0, alpha=alpha).to(device)
+        loss_params = {"loss": loss_name, "gamma": criterion.gamma, "alpha_reject": alpha[20].item()}
+    elif loss_name == "cross_entropy":
+        criterion = nn.CrossEntropyLoss(label_smoothing=label_smoothing).to(device)
+        loss_params = {"loss": loss_name}
+    else:
+        raise ValueError(f"Unknown loss: {loss_name}")
 
     # Setup MLflow run if available, otherwise use an empty context
     if use_mlflow:
@@ -416,6 +430,7 @@ def train(
                 "dataset_norm_type": dataset_norm_type,
                 "detector": detector,
                 "cpu_count": psutil.cpu_count(),
+                **loss_params,
                 "weight_decay": weight_decay,
                 "optimizer": optimizer_name,
                 "cosine_warmup": cosine_warmup if cosine_warmup is not None else "none (no scheduler)",
@@ -537,7 +552,8 @@ def main():
             cosine_warmup=args.cosine_warmup,
             label_smoothing=args.label_smoothing,
             patience=args.patience,
-            min_delta=args.min_delta
+            min_delta=args.min_delta,
+            loss_name=args.loss
         )
         results.append(result)
 

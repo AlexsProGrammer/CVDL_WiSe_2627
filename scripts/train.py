@@ -53,6 +53,8 @@ from src.models import (NUM_CLASSES, get_device, to_training_labels,
                         MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
                         efficientnet_b0, convnext_atto, convnext_tiny)
 
+from src.Focalloss import FocalLoss
+
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
 
 process = psutil.Process(os.getpid()) # Get Process PID
@@ -376,7 +378,9 @@ def train(
     else:
         scheduler = None
 
-    criterion = nn.CrossEntropyLoss()  # Applies softmax internally, so model outputs raw logits
+    alpha = torch.ones(NUM_CLASSES)
+    alpha[20] = 0.5 # Reduce weight of REJECT class (index 20) to 0.5.
+    criterion = FocalLoss(gamma=2.0, alpha=alpha).to(device)  # Expects raw logits
 
     # Setup MLflow run if available, otherwise use an empty context
     if use_mlflow:
@@ -399,6 +403,9 @@ def train(
                 "dataset_norm_type": dataset_norm_type,
                 "detector": detector,
                 "cpu_count": psutil.cpu_count(),
+                "loss": "focal",
+                "gamma": criterion.gamma,
+                "alpha_reject": alpha[20].item(),
                 "weight_decay": weight_decay,
                 "optimizer": optimizer_name,
                 "cosine_warmup": cosine_warmup if cosine_warmup is not None else "none (no scheduler)"

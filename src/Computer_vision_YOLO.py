@@ -1,6 +1,11 @@
 from ultralytics import YOLO
 import csv
 
+CONF_DETECTOR = 0.5
+IOU_DETECTOR = 0.3
+CLASSES_DETECTOR = [15, 16]
+SAVE_DETECTOR = False
+VERBOSE_DETECTOR = False
 
 def detect_animals_batched(arrayofimages, device, maxdet, model, batch_size=16):
     """Run YOLO detection in batches on a single model instance (fast & low VRAM on GPU)."""
@@ -9,13 +14,13 @@ def detect_animals_batched(arrayofimages, device, maxdet, model, batch_size=16):
         batch = arrayofimages[i:i + batch_size]
         results = model.predict(
             source=batch,
-            conf=0.5,
-            iou=0.3,
+            conf=CONF_DETECTOR,
+            iou=IOU_DETECTOR,
             device=device,
             max_det=maxdet,
-            save=False,
-            classes=[15, 16],
-            verbose=False,
+            save=SAVE_DETECTOR,
+            classes=CLASSES_DETECTOR,
+            verbose=VERBOSE_DETECTOR,
         )
         resultslist.extend(results)
     return resultslist
@@ -30,7 +35,7 @@ def detect_animals(arrayofimages, device, maxdet, model=YOLO("yolo26x.pt")):
     return resultslist
 
 def detect_animal_on_img(image, device, maxdet, model):
-    results = model.predict(source=image, conf=0.5, iou=0.3, device=device, max_det=maxdet, save=False, classes=[15,16], verbose=False)
+    results = model.predict(source=image, conf=CONF_DETECTOR, iou=IOU_DETECTOR, device=device, max_det=maxdet, save=SAVE_DETECTOR, classes=CLASSES_DETECTOR, verbose=VERBOSE_DETECTOR)
     return results
     # iou is the minimal intersection over union threshold for a detection to be considered valid. A higher value means stricter criteria for overlapping boxes.
     # conf = confidence 

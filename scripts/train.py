@@ -55,7 +55,7 @@ from src.models.scratch import (MLP, LeNet5, AlexNet, resnet18, resnet34, preact
 
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
 
-DETECTOR_BATCH_SIZE = 16
+DETECTOR_BATCH_SIZE = 16 # Batch size for detector, increases majorly the perormance for detecting boxes, instead of running each images alone
 
 process = psutil.Process(os.getpid()) # Get Process PID
 process.cpu_percent(interval=None) # Init CPU baseline before training starts

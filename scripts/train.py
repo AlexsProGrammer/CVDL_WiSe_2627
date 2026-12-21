@@ -58,6 +58,7 @@ from src.Focalloss import FocalLoss
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
 
 DETECTOR_BATCH_SIZE = 16 # Batch size for detector, increases majorly the perormance for detecting boxes, instead of running each images alone
+CONF_DETECTOR = 0.15 # Confidence für Detector
 
 process = psutil.Process(os.getpid()) # Get Process PID
 process.cpu_percent(interval=None) # Init CPU baseline before training starts
@@ -336,7 +337,7 @@ def run_detector(data_dir: Path, det_box_file: Path, device: torch.device, detec
     print("Running all images through detector. Please wait ...")
     for subdir in ["train", "val"]:
         imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
-        detected_boxes_list = detect_animals_batched(imgs_arr, device, maxdet=1, model=detector_model, batch_size=DETECTOR_BATCH_SIZE)
+        detected_boxes_list = detect_animals_batched(imgs_arr, device, maxdet=1, model=detector_model, batch_size=DETECTOR_BATCH_SIZE, conf=CONF_DETECTOR)
         sorted_boxes = crop_and_organize(detected_boxes_list)
         save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
     print(f"Done, created {det_box_file}.")
@@ -437,6 +438,7 @@ def train(
                 "dataset": data_dir.name,
                 "dataset_norm_type": dataset_norm_type,
                 "detector": detector,
+                "detector_conf": CONF_DETECTOR,
                 "cpu_count": psutil.cpu_count(),
                 **loss_params,
                 "weight_decay": weight_decay,

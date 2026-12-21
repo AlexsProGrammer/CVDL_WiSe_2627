@@ -186,7 +186,6 @@ def run_multi_train(run_slurm: bool = False) -> None:
     (PROJECT_ROOT / "runs" / "logs").mkdir(parents=True, exist_ok=True)
     
     # Create detector csv once at the start
-    # enable_detector = True if default_detector_model != "none" else False
     create_detector_csv(default_dataset_dir, default_det_box_file, enable_detector, default_detector_model)
     
     for idx, item in enumerate(models_to_train):

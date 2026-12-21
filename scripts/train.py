@@ -53,6 +53,8 @@ from src.models import NUM_CLASSES, get_device, to_training_labels
 from src.models.scratch import (MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
                                 efficientnet_b0, convnext_atto, convnext_tiny)
 
+from src.Focalloss import FocalLoss
+
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
 
 DETECTOR_BATCH_SIZE = 16 # Batch size for detector, increases majorly the perormance for detecting boxes, instead of running each images alone
@@ -100,6 +102,11 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 # --batch-size (optional): batch size
 # --lr (optional): learning rate
 # --weight-decay (optional): pulls weights towards 0 in every step, good against overfitting
+# --cosine-warmup (optional): number of warmup epochs for the cosine scheduler (e.g. 3); not set = fixed lr as before
+# --label-smoothing (optional): softens the target labels (e.g. =0.1 leads to ~90% for the correct class instead of 100%),
+#                               so the model gets less overconfident -> good against overfitting
+# --patience (optional): early stopping, stops if the val macro-F1 did not improve for this many epochs (e.g. 5); not set = no early stopping (like first scratch)
+# --min-delta (optional): minimum increase of the val macro-F1 that counts as an improvement (default 0.0 = every increase counts)
 # --seeds (optional): one or more seeds, e.g. --seeds 0 1 2 -> the model is trained once per seed
 # --mlflow (optional): enable MLflow tracking (falls back to normal mode with warning if unconfigured)
 # --experiment-name (optional): MLflow experiment name
@@ -107,6 +114,7 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
+    parser.add_argument("--loss", choices=["focal", "cross_entropy"], default="focal", help="Loss function (label smoothing requires cross_entropy)")
 
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
@@ -124,9 +132,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-4)
-    #if adamw is called with weight-decay=0, it works like adam
-    parser.add_argument("--weight-decay", type=float, default=0.0, help="0 = no weight decay (baseline). Typical: adamw 0.01-0.05, sgd 1e-4 to 5e-4. Ignored for adam.")
-
+    #if adamw is called with weight-decay=0 (default), it works like adam
+    parser.add_argument("--weight-decay", type=float, default=0.0, 
+                        help="0 = no weight decay (baseline). Typical: adamw 0.01-0.05, sgd 1e-4 to 5e-4. Ignored for adam.")
+    parser.add_argument("--cosine-warmup", type=int, default=None,
+                        help="cosine scheduler with this many warmup epochs (e.g. 3, 0 = no warmup); not set = fixed lr as before")
+    #label smoothing: the target is no longer 100% for the correct class and 0% for all others, but a little bit spread evenly over classes 
+    #(depending on smoothing value)
+    parser.add_argument("--label-smoothing", type=float, default=0.0,
+                        help="0 = no label smoothing (hard labels, baseline). Typical: 0.1, useful range ca. 0.05-0.2")
+    #early stopping: stops the training when the val macro-F1 does not get better anymore
+    parser.add_argument("--patience", type=int, default=None,
+                        help="stop after this many epochs without val F1 improvement (e.g. 5-10); not set = train all epochs")
+    parser.add_argument("--min-delta", type=float, default=0.0,
+                        help="minimum val F1 increase that counts as improvement (e.g. 0.001); 0 = every increase counts")
+    
     # Default is one seed (0): same behaviour as before, but now reproducible.
     # For a fair model comparison use several seeds and compare the median.
     parser.add_argument("--seeds", type=int, nargs="+", default=[0], help="e.g. --seeds 0 1 2")
@@ -217,7 +237,7 @@ def get_optimizer(name: str, parameters, lr: float, weight_decay: float):
     elif name == "adamw":
         return torch.optim.AdamW(params=parameters, lr=lr, weight_decay=weight_decay)
     elif name == "sgd":
-        return torch.optim.SGD(params=parameters, lr=lr, momentum=0.9, weight_decay=weight_decay) #
+        return torch.optim.SGD(params=parameters, lr=lr, momentum=0.9, weight_decay=weight_decay)
 
 
 # --- Train & Eval Steps ---
@@ -337,7 +357,12 @@ def train(
         detector: str,
         dataset_norm_type: str = "imagenet",
         optimizer_name: str = "adam",
-        weight_decay: float = 0.0
+        weight_decay: float = 0.0, 
+        cosine_warmup: int=None,
+        label_smoothing: float = 0.0,
+        patience: int = None,
+        min_delta: float = 0.0,
+        loss_name: str = "focal"
     ) -> dict:
     # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
     set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
@@ -353,7 +378,41 @@ def train(
 
     model = model.to(device) 
     optimizer = get_optimizer(optimizer_name, model.parameters(), lr=lr, weight_decay=weight_decay)
-    criterion = nn.CrossEntropyLoss()  # Applies softmax internally, so model outputs raw logits
+
+    #scheduler: changes the lr of the optimizer once per epoch (until now the lr was fixed during training)
+    #with --cosine-warmup the lr goes through two phases:
+    # 1. warmup: lr rises from 10% to 100% -> small steps at the start, while weights are random and gradients unstable
+    # 2. cosine: lr sinks smoothly to 1e-5 -> big steps first to get close to a good solution, small steps at the end to fine-tune
+    #--cosine-warmup 0 -> only cosine, no warmup | not set (None) -> no scheduler, fixed lr as before
+    if cosine_warmup != None:
+        #cosine: lowers the lr along half a cosine curve from lr to eta_min=1e-5 (minimum lr at the end)
+        #T_max = number of epochs the decrease lasts (all epochs after the warmup)
+        cosine = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=(epochs - cosine_warmup), eta_min=1e-5)
+
+        if cosine_warmup == 0:
+            #no warmup: only cosine over all epochs
+            scheduler = cosine
+        else:
+            #warmup: multiplies the lr with a factor that rises evenly from start_factor=0.1 (10% of lr)
+            #to 1.0 (full lr) over total_iters=cosine_warmup epochs
+            warmup = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=0.1, total_iters=cosine_warmup)
+            #first warmup, then cosine; milestones = epoch in which it switches from warmup to cosine
+            scheduler = torch.optim.lr_scheduler.SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[cosine_warmup])
+    else:
+        scheduler = None
+
+    if loss_name == "focal":
+        if label_smoothing != 0.0:
+            raise ValueError("Label smoothing requires --loss cross_entropy.")
+        alpha = torch.ones(NUM_CLASSES)
+        alpha[20] = 0.5
+        criterion = FocalLoss(gamma=2.0, alpha=alpha).to(device)
+        loss_params = {"loss": loss_name, "gamma": criterion.gamma, "alpha_reject": alpha[20].item()}
+    elif loss_name == "cross_entropy":
+        criterion = nn.CrossEntropyLoss(label_smoothing=label_smoothing).to(device)
+        loss_params = {"loss": loss_name}
+    else:
+        raise ValueError(f"Unknown loss: {loss_name}")
 
     # Setup MLflow run if available, otherwise use an empty context
     run_id = None
@@ -379,8 +438,13 @@ def train(
                 "dataset_norm_type": dataset_norm_type,
                 "detector": detector,
                 "cpu_count": psutil.cpu_count(),
+                **loss_params,
                 "weight_decay": weight_decay,
-                "optimizer": optimizer_name
+                "optimizer": optimizer_name,
+                "cosine_warmup": cosine_warmup if cosine_warmup is not None else "none (no scheduler)",
+                "label_smoothing": label_smoothing,
+                "patience": patience if patience is not None else "none (no early stopping)",
+                "min_delta": min_delta
             })
             mlflow.set_tags({
                 "git_commit": get_git_commit(),
@@ -392,12 +456,16 @@ def train(
         best_val_f1 = 0.0
         best_val_acc = 0.0  # accuracy of the epoch with the best F1
         best_epoch = 0
+        epochs_without_improvement = 0 #for early stopping
         train_losses = []
         val_losses = []
 
         for epoch in range(epochs):
             train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
             val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
+            
+            if scheduler is not None:
+                scheduler.step()   #update the lr once per epoch if scheduler is active
 
             train_losses.append(train_loss)
             val_losses.append(val_loss)
@@ -417,17 +485,29 @@ def train(
                 )
                 mlflow.log_metrics(get_process_metrics(device), step=epoch)
 
-            # Save best model weights
-            if val_f1 > best_val_f1 and epoch > 10:
-                best_val_f1 = val_f1
-                best_val_acc = val_acc
-                best_epoch = epoch + 1
-                best_model_path = out_dir / "best_model.pth"
-                torch.save(model.state_dict(), best_model_path)
-                mlflow.log_metrics(
-                    {"train/best_val_f1": best_val_f1, "train/best_val_acc": best_val_acc},
-                    step=epoch,
-                )
+            
+            # after a minimum of 10 epochs,
+            # Save the best model weights, if there was (significant = min_delta) improvement
+            if (epoch + 1) > 10: 
+                if val_f1 > best_val_f1 + min_delta: 
+                    best_val_f1 = val_f1
+                    best_val_acc = val_acc
+                    best_epoch = epoch + 1
+                    best_model_path = out_dir / "best_model.pth"
+                    torch.save(model.state_dict(), best_model_path)
+                    if use_mlflow: 
+                        mlflow.log_metrics(
+                            {"train/best_val_f1": best_val_f1, "train/best_val_acc": best_val_acc},
+                            step=epoch,
+                        )
+                    epochs_without_improvement = 0 #reset counter for early stopping, if improvement was there
+                else: 
+                    epochs_without_improvement += 1 #if new f1 is not better -> start counting for early stopping
+
+            if patience is not None: #patience/Early Stopping optional
+                if epochs_without_improvement >= patience: 
+                    print(f'Early Stop after {epoch + 1} epochs due to no improvement for {epochs_without_improvement} epochs.')
+                    break #MY PATIENCE RUNS OUT! :D
 
         # Save plots locally and optionally upload to MLflow
         save_plots(train_losses, val_losses, all_labels, all_preds, out_dir)
@@ -476,7 +556,12 @@ def main():
             dataset_norm_type=args.dataset_norm_type,
             detector=args.detector,
             optimizer_name=args.optimizer,
-            weight_decay=args.weight_decay
+            weight_decay=args.weight_decay,
+            cosine_warmup=args.cosine_warmup,
+            label_smoothing=args.label_smoothing,
+            patience=args.patience,
+            min_delta=args.min_delta,
+            loss_name=args.loss
         )
         results.append(result)
 

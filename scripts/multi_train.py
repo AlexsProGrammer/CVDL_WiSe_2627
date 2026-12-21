@@ -99,6 +99,8 @@ def build_cli_args(run: dict) -> list[str]:
     cli_args = []
     if enable_mlflow:
         cli_args.append("--mlflow")
+    if enable_detector:
+        cli_args.append("--run-detector")
 
      # Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
     for key, val in run.items():

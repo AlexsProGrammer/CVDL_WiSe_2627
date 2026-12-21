@@ -15,7 +15,7 @@ JOB_SCRIPT = SCRIPT_DIR / "train_job.sh"
 
 
 out_dir_folder = Path("runs")
-default_dataset_dir = Path("data/dataset_v2")
+default_dataset_dir = Path("data/dataset_v3")
 
 enable_detector = False # Toggle detector on of, eg for slurm. Run boxes on local device and include file in dataset, dont run detector again
 default_detector_model = "yolo26x" # none, yolo11n, yolo26x

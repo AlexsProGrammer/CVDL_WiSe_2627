@@ -90,18 +90,20 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 
 # --data-dir (required): root dataset folder containing train/ and val/ subfolders
 # --model (required): which model to train, one of the names in MODELS
+# --optimizer (optional): adam (default, baseline), adamw, sgd
+# --out-dir (optional): folder to save checkpoints, metrics, and plots locally
+# --run-detector (optional): Run the detector, disable this is want to reuse a boxes.csv, but set the --detector flag cause this only logs which detector models was used for the boxes.csv
 # --detector (optional): set the model for detector, creates det-box-file in train and val subfolder (REQUIRES: --det-box-file file name)
 # --det-box-file (optional): csv filename for detector boxes inside train/ and val/ (no flag = whole images)
-# --out-dir (optional): folder to save checkpoints, metrics, and plots locally
+# --dataset-norm-type (optional): set the type how images are normalized (imagenet is needed for pretrained models)
 # --epochs (optional): number of training epochs
 # --batch-size (optional): batch size
 # --lr (optional): learning rate
+# --weight-decay (optional): pulls weights towards 0 in every step, good against overfitting
+# --seeds (optional): one or more seeds, e.g. --seeds 0 1 2 -> the model is trained once per seed
 # --mlflow (optional): enable MLflow tracking (falls back to normal mode with warning if unconfigured)
 # --experiment-name (optional): MLflow experiment name
 # --run-name (optional): MLflow run name
-# --seeds (optional): one or more seeds, e.g. --seeds 0 1 2 -> the model is trained once per seed
-# --optimizer (optional): adam (default, baseline), adamw, sgd
-# --weight-decay (optional): pulls weights towards 0 in every step, good against overfitting
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
@@ -113,6 +115,7 @@ def parse_args() -> argparse.Namespace:
     
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
     
+    parser.add_argument("--run-detector", action="store_true", default=True, help="Enable the detector to run the images here in train.py. Deactivate it if you want to use a already created boxes.csv.")
     parser.add_argument("--detector", type=str, default="none", choices=DETECTOR_MODELS, help="Enable Detector, creates det-box-file csv")
     parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     
@@ -443,14 +446,14 @@ def train(
 
 def main():
     args = parse_args()
-    use_detector = True if args.detector != DETECTOR_MODELS[0] else False
+    enable_detector = True if args.detector != DETECTOR_MODELS[0] and args.run_detector else False
     
     # Detector (runs once, before all seeds)
-    if use_detector and not args.det_box_file:
-        print("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
-        use_detector = False
+    if enable_detector and not args.det_box_file:
+        print("[Warning] run_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
+        enable_detector = False
 
-    if use_detector:
+    if enable_detector:
         run_detector(args.data_dir, args.det_box_file, get_device(), args.detector)
 
     results = []

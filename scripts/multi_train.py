@@ -24,12 +24,14 @@ default_det_box_file = Path("boxes.csv")
 version = "0" # 0 = Scratch | 5 = Pretrained Weights
 
 enable_mlflow = True
-
 experiment_name = f"breed-classification-d{default_detector_model}-{default_dataset_dir.name}-v{version}"
+
 default_epochs = 80
 default_batch_size = 32
 default_lr = 1e-3
 run_name_lr_str = "3"
+
+default_loss = "cross_entropy" # cross_entropy, focal
 
 # Every model is trained once per seed; models are compared by the median (see scripts/README.md -> Seeds).
 # Everyone uses the same seeds so the comparison is fair. Can be overwritten per model with "seeds": [...]
@@ -47,6 +49,7 @@ models_to_train = [
         # "batch-size": 64,
         # "detector": "none"      # Never set detector here, only enable it globaly above with enable_detector
         # "det-box-file": boxes.csv
+        # "loss": cross_entropy
         # "seeds": [0, 1, 2]
         # "time": "04:00:00"      # Custom sbatch run time, default is 4 hours set in the train_job.sh
     },
@@ -206,6 +209,8 @@ def run_multi_train(run_slurm: bool = False) -> None:
         run["epochs"] = item.get("epochs") if item.get("epochs") else default_epochs
         run["batch-size"] = item.get("batch-size") if item.get("batch-size") else default_batch_size
         run["lr"] = item.get("lr") if item.get("lr") else default_lr
+        
+        run["loss"] = item.get("loss") if item.get("loss") else default_loss
                 
         run["det-box-file"] = None if not use_det_box_file else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
         

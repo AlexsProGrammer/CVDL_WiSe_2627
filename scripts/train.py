@@ -114,7 +114,7 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
-    parser.add_argument("--loss", choices=["focal", "cross_entropy"], default="focal", help="Loss function (label smoothing requires cross_entropy)")
+    parser.add_argument("--loss", choices=["focal", "cross_entropy"], default="cross_entropy", help="Loss function (label smoothing requires cross_entropy)")
 
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))

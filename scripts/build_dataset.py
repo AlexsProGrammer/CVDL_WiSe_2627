@@ -22,9 +22,9 @@ from inference import CLASSES, REJECT
 from scripts.utils import get_image_stats, label_name, load_hierarchy_pool, save_rgb_jpeg
 
 OUT_DIR = Path("data/output")
-TARGET_PER_BREED = 550
-TARGET_REJECTS = 3 * TARGET_PER_BREED  # 3x per-breed quota because -1 covers many visual concepts
-VAL_RATIO = 0.09                       # 91%/9% split (~500 train, ~50 val per breed)
+TARGET_PER_BREED = 1150
+TARGET_REJECTS = 2 * TARGET_PER_BREED  # 2x per-breed quota because -1 covers many visual concepts
+VAL_RATIO = 0.05                     # 91%/9% split (~500 train, ~50 val per breed)
 SEED = 37
 PARALLEL_WORKERS = 8
 MIN_IMAGE_SIZE = 224

@@ -105,7 +105,7 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 # --cosine-warmup (optional): number of warmup epochs for the cosine scheduler (e.g. 3); not set = fixed lr as before
 # --label-smoothing (optional): softens the target labels (e.g. =0.1 leads to ~90% for the correct class instead of 100%),
 #                               so the model gets less overconfident -> good against overfitting
-# --Focalloss (optional): enable Focal Loss -> adjusts the loss to focus more on hard examples (e.g. rare classes) and less on easy examples (e.g. common classes)
+# --Focalloss (optional): enable Focal Loss -> adjusts the loss to focus more on hard examples (e.g. rare classes) and less on easy examples (e.g. common classes)s
 # --patience (optional): early stopping, stops if the val macro-F1 did not improve for this many epochs (e.g. 5); not set = no early stopping (like first scratch)
 # --min-delta (optional): minimum increase of the val macro-F1 that counts as an improvement (default 0.0 = every increase counts)
 

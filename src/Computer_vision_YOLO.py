@@ -10,6 +10,25 @@ def detect_animals(arrayofimages, device, maxdet, model=YOLO("yolo26x.pt")):
         resultslist.append(results[0])
     return resultslist
 
+
+def detect_animals_batched(arrayofimages, device, maxdet, model, batch_size=16):
+    """Run YOLO detection in batches on a single model instance (fast & low VRAM on GPU)."""
+    resultslist = []
+    for i in range(0, len(arrayofimages), batch_size):
+        batch = arrayofimages[i:i + batch_size]
+        results = model.predict(
+            source=batch,
+            conf=0.5,
+            iou=0.3,
+            device=device,
+            max_det=maxdet,
+            save=False,
+            classes=[15, 16],
+            verbose=False,
+        )
+        resultslist.extend(results)
+    return resultslist
+
 def detect_animal_on_img(image, device, maxdet, model):
     results = model.predict(source=image, conf=0.5, iou=0.3, device=device, max_det=maxdet, save=False, classes=[15,16], verbose=False)
     return results

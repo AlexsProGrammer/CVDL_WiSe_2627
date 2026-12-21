@@ -64,22 +64,26 @@ models_to_train = [
     },
     {
         "model": "resnet34",
+        "time": "07:00:00",
     },
     {
         "model": "preact_resnet18",
     },
     {
         "model": "preact_resnet34",
+        "time": "07:00:00",
     },
     {
         "model": "efficientnet_b0",
+        "time": "07:00:00",
     },
     {
         "model": "convnext_atto",
+        "time": "07:00:00",
     },
     {
         "model": "convnext_tiny",
-        "time": "20:00:00"
+        "time": "27:00:00",
     },
 ]
 

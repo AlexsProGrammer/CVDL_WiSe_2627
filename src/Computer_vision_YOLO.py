@@ -1,7 +1,7 @@
 from ultralytics import YOLO
 import csv
 
-CONF_DETECTOR = 0.5
+CONF_DETECTOR = 0.15
 IOU_DETECTOR = 0.3
 CLASSES_DETECTOR = [15, 16]
 SAVE_DETECTOR = False

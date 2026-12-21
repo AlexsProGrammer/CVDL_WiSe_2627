@@ -115,7 +115,7 @@ def parse_args() -> argparse.Namespace:
     
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
     
-    parser.add_argument("--run-detector", action="store_true", default=True, help="Enable the detector to run the images here in train.py. Deactivate it if you want to use a already created boxes.csv.")
+    parser.add_argument("--run-detector", action="store_true", help="Enable the detector to run the images here in train.py. Deactivate it if you want to use a already created boxes.csv.")
     parser.add_argument("--detector", type=str, default="none", choices=DETECTOR_MODELS, help="Enable Detector, creates det-box-file csv")
     parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     

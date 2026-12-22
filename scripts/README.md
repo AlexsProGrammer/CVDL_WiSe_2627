@@ -26,6 +26,8 @@ mkdir -p runs/logs
 # 1. Submit your training job to the cluster
 sbatch scripts/train_job.sh --data-dir data/dataset_v3 --model mlp --epochs 20 --lr 1e-3 --mlflow --run-name scratch_v0 --detector yolo26x --det-box-file boxes.csv
 
+sbatch --time 26:00:00 scripts/train_job.sh --data-dir data/dataset_v3 --model convnext_tiny --epochs 80 --lr 1e-3 --mlflow --run-name convnext_tiny_e80_b32_lr3_dyolo26x_v0_s0 --detector yolo26x --det-box-file boxes.csv --experiment-name breed-classification-dyolo26x-0.15-dataset_v3-v0
+
 # 2. Check if your job is PENDING (PD) or RUNNING (R) and which node it got
 squeue -u $USER
 

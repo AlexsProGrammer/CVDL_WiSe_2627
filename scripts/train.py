@@ -60,7 +60,7 @@ from src.Focalloss import FocalLoss
 
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
 
-WARMUP_EPOCHS = 5  # Frozen Head Warumup for Pretrained models
+PRETRAINED_WARMUP_EPOCHS = 5  # Frozen Head Warumup for Pretrained models
 
 DETECTOR_BATCH_SIZE = 16 # Batch size for detector, increases majorly the perormance for detecting boxes, instead of running each images alone
 CONF_DETECTOR = 0.15 # Confidence für Detector
@@ -247,6 +247,37 @@ def get_optimizer(name: str, parameters, lr: float, weight_decay: float):
     elif name == "sgd":
         return torch.optim.SGD(params=parameters, lr=lr, momentum=0.9, weight_decay=weight_decay)
 
+def get_scheduler(optimizer, total_epochs: int, cosine_warmup: int | None, eta_min: float = 1e-5):
+    """Create the learning rate scheduler for training (scratch or pretrained).
+
+    Args:
+        optimizer (torch.optim.Optimizer): optimizer whose learning rate will be updated once per epoch
+        total_epochs (int): number of epochs this scheduler runs over
+            (for pretrained models: remaining epochs after frozen head warmup)
+        cosine_warmup (int | None): controls the scheduler mode:
+            - None: no scheduler (learning rate stays fixed)
+            - 0: cosine decay only over total_epochs
+            - > 0: linear warmup for this many epochs, then cosine decay
+        eta_min (float): target minimum learning rate at the end of cosine decay
+            (automatically capped at 10% of the optimizer's starting lr)
+
+    Returns:
+        torch.optim.lr_scheduler.LRScheduler | None: the scheduler, or None if cosine_warmup is None
+            - warmup: LinearLR raises lr from 10% to 100% of base_lr over cosine_warmup epochs
+            - cosine: CosineAnnealingLR lowers lr smoothly from base_lr down to safe_eta_min
+    """
+    if cosine_warmup is None:
+        return None
+    t_max = max(1, total_epochs - cosine_warmup)
+    # Make sure eta_min is never higher than the starting lr
+    base_lr = optimizer.param_groups[0]["lr"]
+    safe_eta_min = min(eta_min, base_lr * 0.1)
+    cosine = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=t_max, eta_min=safe_eta_min)
+    if cosine_warmup == 0:
+        return cosine
+    warmup = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=0.1, total_iters=cosine_warmup)
+    return torch.optim.lr_scheduler.SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[cosine_warmup])
+
 
 # --- Train & Eval Steps ---
 
@@ -386,30 +417,18 @@ def train(
     is_pretrained_model = model_name in PRETRAINED_MODELS
 
     model = model.to(device) 
-    optimizer = get_optimizer(optimizer_name, model.parameters(), lr=lr, weight_decay=weight_decay)
 
-    #scheduler: changes the lr of the optimizer once per epoch (until now the lr was fixed during training)
-    #with --cosine-warmup the lr goes through two phases:
-    # 1. warmup: lr rises from 10% to 100% -> small steps at the start, while weights are random and gradients unstable
-    # 2. cosine: lr sinks smoothly to 1e-5 -> big steps first to get close to a good solution, small steps at the end to fine-tune
-    #--cosine-warmup 0 -> only cosine, no warmup | not set (None) -> no scheduler, fixed lr as before
-    if cosine_warmup != None:
-        #cosine: lowers the lr along half a cosine curve from lr to eta_min=1e-5 (minimum lr at the end)
-        #T_max = number of epochs the decrease lasts (all epochs after the warmup)
-        cosine = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=(epochs - cosine_warmup), eta_min=1e-5)
-
-        if cosine_warmup == 0:
-            #no warmup: only cosine over all epochs
-            scheduler = cosine
-        else:
-            #warmup: multiplies the lr with a factor that rises evenly from start_factor=0.1 (10% of lr)
-            #to 1.0 (full lr) over total_iters=cosine_warmup epochs
-            warmup = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=0.1, total_iters=cosine_warmup)
-            #first warmup, then cosine; milestones = epoch in which it switches from warmup to cosine
-            scheduler = torch.optim.lr_scheduler.SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[cosine_warmup])
-    else:
+    # Update the schedular (dynamic lr) depending if its a pretrained or scratch model
+    if is_pretrained_model:
+        # train only the unfrozen head at --lr; keep LR fixed (no cosine scheduler yet)
+        head_params = [p for p in model.parameters() if p.requires_grad]
+        optimizer = get_optimizer(optimizer_name, head_params, lr=lr, weight_decay=weight_decay)
         scheduler = None
+    else:
+        optimizer = get_optimizer(optimizer_name, model.parameters(), lr=lr, weight_decay=weight_decay)
+        scheduler = get_scheduler(optimizer, epochs, cosine_warmup)
 
+    # Loss
     if loss_name == "focal":
         if label_smoothing != 0.0:
             raise ValueError("Label smoothing requires --loss cross_entropy.")
@@ -472,13 +491,17 @@ def train(
 
         for epoch in range(epochs):
             # Unfreeze layers of pretrained models after warmup
-            if epoch == WARMUP_EPOCHS and is_pretrained_model:
-                print(f"Unfreezing backbone at epoch {epoch + 1} for fine-tuning...")
+            if epoch == PRETRAINED_WARMUP_EPOCHS and is_pretrained_model:
+                finetune_lr = lr * 0.1
+                print(f"Unfreezing backbone at epoch {epoch + 1} (lr={finetune_lr:.1e})...")
                 unfreeze_all(model)
+                optimizer = get_optimizer(optimizer_name, model.parameters(), lr=finetune_lr, weight_decay=weight_decay)
+                scheduler = get_scheduler(optimizer, epochs - PRETRAINED_WARMUP_EPOCHS, cosine_warmup)
         
             train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
             val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
             
+            current_lr = optimizer.param_groups[0]["lr"]
             if scheduler is not None:
                 scheduler.step()   #update the lr once per epoch if scheduler is active
 
@@ -493,11 +516,10 @@ def train(
             )
 
             if use_mlflow:
-                mlflow.log_metrics(
-                    {"train/train_loss": train_loss, "train/val_loss": val_loss, "train/val_acc": val_acc, 
-                     "train/val_f1": val_f1, "train/val_recall": val_recall, "train/val_precision": val_precision},
-                    step=epoch,
-                )
+                mlflow_metrics = {"train/train_loss": train_loss, "train/val_loss": val_loss, "train/val_acc": val_acc, 
+                     "train/val_f1": val_f1, "train/val_recall": val_recall, "train/val_precision": val_precision,
+                     "train/lr": current_lr}
+                mlflow.log_metrics(mlflow_metrics, step=epoch)
                 mlflow.log_metrics(get_process_metrics(device), step=epoch)
 
             

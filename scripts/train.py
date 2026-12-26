@@ -85,7 +85,7 @@ SCRATCH_MODELS = {
     "convnext_tiny": convnext_tiny,
 }
 
-MODELS = SCRATCH_MODELS + PRETRAINED_MODELS
+MODELS = {**SCRATCH_MODELS, **PRETRAINED_MODELS}
 
 #all optimizers that can be chosen with --optimizer
 OPTIMIZERS = ["adam", "adamw", "sgd"]
@@ -301,32 +301,32 @@ def train_one_epoch(model, train_loader, optimizer, criterion, device: torch.dev
     return total_loss / len(train_loader.dataset) # Divide Loss by length of dataset to remove the scaling we just did above
 
 
-def evaluate(model, val_loader, criterion, device: torch.device) -> tuple[float, float, float, list, list]:
+def evaluate(model, val_loader, criterion, device: torch.device) -> tuple[float, float, float, float, float, list[int], list[int]]:
     model.eval()
     total_loss = 0.0
-    all_preds = []
-    all_labels = []
+    all_preds: list[int] = []
+    all_labels: list[int] = []
 
     with torch.no_grad():
         for images, labels in tqdm(val_loader, desc="Val  ", leave=False):
-            labels = to_training_labels(labels) # official label -1 -> index 20
+            labels = to_training_labels(labels)  # official label -1 -> index 20
             images = images.to(device)
             labels = labels.to(device)
 
             pred = model(images)
             loss = criterion(pred, labels)
-            total_loss += loss.item() * labels.size(0) # Same as in train_one_epoch
+            total_loss += loss.item() * labels.size(0)  # undo batch averaging
 
             predicted_classes = pred.argmax(dim=1)
-            all_preds.extend(predicted_classes.cpu().tolist()) # Moves tensore from GPU back to RAM (cpu) and convert to normal list
+            all_preds.extend(predicted_classes.cpu().tolist())  # GPU tensor -> CPU Python list[int]
             all_labels.extend(labels.cpu().tolist())
 
     val_loss = total_loss / len(val_loader.dataset)
-    correct = sum(p == y for p, y in zip(all_preds, all_labels)) # Get the amount of correct predicted labels
-    val_acc = correct / len(all_labels) # Convert to 0-1
-    val_f1 = f1_score(all_labels, all_preds, average="macro", zero_division=0)
-    val_recall = recall_score(all_labels, all_preds, average="macro", zero_division=0)
-    val_precision = precision_score(all_labels, all_preds, average="macro", zero_division=0)
+    correct = sum(p == y for p, y in zip(all_preds, all_labels))
+    val_acc = correct / len(all_labels) if all_labels else 0.0
+    val_f1 = float(f1_score(all_labels, all_preds, average="macro", zero_division=0))
+    val_recall = float(recall_score(all_labels, all_preds, average="macro", zero_division=0))
+    val_precision = float(precision_score(all_labels, all_preds, average="macro", zero_division=0))
 
     return val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels
 
@@ -488,6 +488,8 @@ def train(
         epochs_without_improvement = 0 #for early stopping
         train_losses = []
         val_losses = []
+        best_labels = []
+        best_preds = []
 
         for epoch in range(epochs):
             # Unfreeze layers of pretrained models after warmup
@@ -523,23 +525,23 @@ def train(
                 mlflow.log_metrics(get_process_metrics(device), step=epoch)
 
             
-            # after a minimum of 10 epochs,
             # Save the best model weights, if there was (significant = min_delta) improvement
-            if (epoch + 1) > 10: 
-                if val_f1 > best_val_f1 + min_delta: 
-                    best_val_f1 = val_f1
-                    best_val_acc = val_acc
-                    best_epoch = epoch + 1
-                    best_model_path = out_dir / "best_model.pth"
-                    torch.save(model.state_dict(), best_model_path)
-                    if use_mlflow: 
-                        mlflow.log_metrics(
-                            {"train/best_val_f1": best_val_f1, "train/best_val_acc": best_val_acc},
-                            step=epoch,
-                        )
-                    epochs_without_improvement = 0 #reset counter for early stopping, if improvement was there
-                else: 
-                    epochs_without_improvement += 1 #if new f1 is not better -> start counting for early stopping
+            if val_f1 > best_val_f1 + min_delta: 
+                best_val_f1 = val_f1
+                best_val_acc = val_acc
+                best_labels = all_labels
+                best_preds = all_preds
+                best_epoch = epoch + 1
+                best_model_path = out_dir / "best_model.pth"
+                torch.save(model.state_dict(), best_model_path)
+                if use_mlflow: 
+                    mlflow.log_metrics(
+                        {"train/best_val_f1": best_val_f1, "train/best_val_acc": best_val_acc},
+                        step=epoch,
+                    )
+                epochs_without_improvement = 0 #reset counter for early stopping, if improvement was there
+            else: 
+                epochs_without_improvement += 1 #if new f1 is not better -> start counting for early stopping
 
             if patience is not None: #patience/Early Stopping optional
                 if epochs_without_improvement >= patience: 
@@ -547,7 +549,9 @@ def train(
                     break #MY PATIENCE RUNS OUT! :D
 
         # Save plots locally and optionally upload to MLflow
-        save_plots(train_losses, val_losses, all_labels, all_preds, out_dir)
+        plot_labels = best_labels if best_labels else all_labels
+        plot_preds = best_preds if best_preds else all_preds
+        save_plots(train_losses, val_losses, plot_labels, plot_preds, out_dir)
         if use_mlflow:
             print("\nUploading Data to MLFlow Server. Please wait ...")
             mlflow.log_artifact(str(out_dir / "loss_curve.png"), artifact_path="plots")
@@ -614,7 +618,7 @@ def main():
     for r in results:
         print(f"Seed {r['seed']}: best epoch {r['best_epoch']} | Acc {r['best_val_acc'] * 100:.2f}% | Macro-F1 {r['best_val_f1']:.4f}")
         # Safe medians also in run on mlflow
-        if args.mlflow and len(results) > 1:
+        if check_mlflow(args.mlflow) and len(results) > 1 and r["run-id"]:
             client = mlflow.tracking.MlflowClient()
             client.log_param(r['run-id'], "Summary_Seeds_acc_median", f"{acc_median:.2f}")
             client.log_param(r['run-id'], "Summary_Seeds_f1_median", f"{f1_median:.2f}")

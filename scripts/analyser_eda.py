@@ -204,10 +204,10 @@ def audit_images(df: pd.DataFrame, workers: int = 8) -> pd.DataFrame:
         print(f"  [!] {row.path} -> {row.error}")
 
     if not clean_df.empty:
-        tiny = clean_df[(clean_df["width"] < SMALL_IMAGE_SIZE) | (clean_df["height"] < SMALL_IMAGE_SIZE)]
+        tiny = clean_df[(clean_df["width"] < SMALL_IMAGE_SIZE) & (clean_df["height"] < SMALL_IMAGE_SIZE)]
         print(f"Width range    : {clean_df['width'].min()}px - {clean_df['width'].max()}px")
         print(f"Height range   : {clean_df['height'].min()}px - {clean_df['height'].max()}px")
-        print(f"Small (<{SMALL_IMAGE_SIZE}px) : {len(tiny):,}")
+        print(f"Small (both <{SMALL_IMAGE_SIZE}px): {len(tiny):,}")
 
     return clean_df.drop(columns=["ok", "error"])
 

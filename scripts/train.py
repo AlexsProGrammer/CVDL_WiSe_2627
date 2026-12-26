@@ -4,7 +4,7 @@
 # Diagram:
 #   1. Init - get Device & MLFlow is setup if available
 #   2. Dataloader - Get Train & Val Loader
-#   3. Init Model - Get the Model
+#   3. Init Model - Get the Model (scratch or pretrained)
 #   4. Create Run in MLFlow - if MLFlow is active
 #   5. Train Loop:
 #   5.1. Train one Epoch - use Train Dataset 
@@ -47,15 +47,23 @@ except ImportError:
 
 from inference import CLASSES
 from src.utils import load_imgs_from_path_in_array
-from src.Computer_vision_YOLO import detect_animals, crop_and_organize, save_boxes
+from src.Computer_vision_YOLO import detect_animals_batched, crop_and_organize, save_boxes
 from src.dataset import get_dataloaders
-from src.models import (NUM_CLASSES, get_device, to_training_labels,
-                        MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
-                        efficientnet_b0, convnext_atto, convnext_tiny)
+from src.models import NUM_CLASSES, get_device, to_training_labels, unfreeze_all
+from src.models import (PRETRAINED_MODELS, alexnet_pretrained, resnet18_pretrained, resnet34_pretrained, 
+                        preact_resnet18_pretrained, preact_resnet34_pretrained, efficientnet_b0_pretrained, 
+                        convnext_atto_pretrained, convnext_tiny_pretrained)
+from src.models.scratch import (MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
+                                efficientnet_b0, convnext_atto, convnext_tiny)
 
 from src.Focalloss import FocalLoss
 
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
+
+PRETRAINED_WARMUP_EPOCHS = 5  # Frozen Head Warumup for Pretrained models
+
+DETECTOR_BATCH_SIZE = 16 # Batch size for detector, increases majorly the perormance for detecting boxes, instead of running each images alone
+CONF_DETECTOR = 0.15 # Confidence für Detector
 
 process = psutil.Process(os.getpid()) # Get Process PID
 process.cpu_percent(interval=None) # Init CPU baseline before training starts
@@ -64,7 +72,7 @@ process.cpu_percent(interval=None) # Init CPU baseline before training starts
 # so every file uses the same values.
 
 # All models that can be chosen with --model
-MODELS = {
+SCRATCH_MODELS = {
     "mlp": MLP,
     "lenet": LeNet5,
     "alexnet": AlexNet,
@@ -76,6 +84,8 @@ MODELS = {
     "convnext_atto": convnext_atto,
     "convnext_tiny": convnext_tiny,
 }
+
+MODELS = SCRATCH_MODELS + PRETRAINED_MODELS
 
 #all optimizers that can be chosen with --optimizer
 OPTIMIZERS = ["adam", "adamw", "sgd"]
@@ -90,17 +100,15 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 
 # --data-dir (required): root dataset folder containing train/ and val/ subfolders
 # --model (required): which model to train, one of the names in MODELS
+# --optimizer (optional): adam (default, baseline), adamw, sgd
+# --out-dir (optional): folder to save checkpoints, metrics, and plots locally
+# --run-detector (optional): Run the detector, disable this is want to reuse a boxes.csv, but set the --detector flag cause this only logs which detector models was used for the boxes.csv
 # --detector (optional): set the model for detector, creates det-box-file in train and val subfolder (REQUIRES: --det-box-file file name)
 # --det-box-file (optional): csv filename for detector boxes inside train/ and val/ (no flag = whole images)
-# --out-dir (optional): folder to save checkpoints, metrics, and plots locally
+# --dataset-norm-type (optional): set the type how images are normalized (imagenet is needed for pretrained models)
 # --epochs (optional): number of training epochs
 # --batch-size (optional): batch size
 # --lr (optional): learning rate
-# --mlflow (optional): enable MLflow tracking (falls back to normal mode with warning if unconfigured)
-# --experiment-name (optional): MLflow experiment name
-# --run-name (optional): MLflow run name
-# --seeds (optional): one or more seeds, e.g. --seeds 0 1 2 -> the model is trained once per seed
-# --optimizer (optional): adam (default, baseline), adamw, sgd
 # --weight-decay (optional): pulls weights towards 0 in every step, good against overfitting
 # --cosine-warmup (optional): number of warmup epochs for the cosine scheduler (e.g. 3); not set = fixed lr as before
 # --label-smoothing (optional): softens the target labels (e.g. =0.1 leads to ~90% for the correct class instead of 100%),
@@ -108,10 +116,14 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 # --Focalloss (optional): enable Focal Loss -> adjusts the loss to focus more on hard examples (e.g. rare classes) and less on easy examples (e.g. common classes)s
 # --patience (optional): early stopping, stops if the val macro-F1 did not improve for this many epochs (e.g. 5); not set = no early stopping (like first scratch)
 # --min-delta (optional): minimum increase of the val macro-F1 that counts as an improvement (default 0.0 = every increase counts)
+# --seeds (optional): one or more seeds, e.g. --seeds 0 1 2 -> the model is trained once per seed
+# --mlflow (optional): enable MLflow tracking (falls back to normal mode with warning if unconfigured)
+# --experiment-name (optional): MLflow experiment name
+# --run-name (optional): MLflow run name
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Breed Classifier")
-    parser.add_argument("--loss", choices=["focal", "cross_entropy"], default="focal", help="Loss function (label smoothing requires cross_entropy)")
+    parser.add_argument("--loss", choices=["focal", "cross_entropy"], default="cross_entropy", help="Loss function (label smoothing requires cross_entropy)")
 
     parser.add_argument("--data-dir", type=Path, required=True, help="Folder with train/ and val/ subfolders")
     parser.add_argument("--model", type=str, required=True, choices=list(MODELS.keys()))
@@ -120,6 +132,7 @@ def parse_args() -> argparse.Namespace:
     
     parser.add_argument("--out-dir", type=Path, default=Path("runs/exp1"), help="Where to save outputs")
     
+    parser.add_argument("--run-detector", action="store_true", help="Enable the detector to run the images here in train.py. Deactivate it if you want to use a already created boxes.csv.")
     parser.add_argument("--detector", type=str, default="none", choices=DETECTOR_MODELS, help="Enable Detector, creates det-box-file csv")
     parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     
@@ -212,7 +225,7 @@ def get_process_metrics(device: torch.device) -> dict:
 
     return metrics
 
-def get_optimizer(name, parameters, lr, weight_decay):
+def get_optimizer(name: str, parameters, lr: float, weight_decay: float):
     """Create the optimizer for training.
 
     Args:
@@ -236,10 +249,41 @@ def get_optimizer(name, parameters, lr, weight_decay):
     elif name == "sgd":
         return torch.optim.SGD(params=parameters, lr=lr, momentum=0.9, weight_decay=weight_decay)
 
+def get_scheduler(optimizer, total_epochs: int, cosine_warmup: int | None, eta_min: float = 1e-5):
+    """Create the learning rate scheduler for training (scratch or pretrained).
+
+    Args:
+        optimizer (torch.optim.Optimizer): optimizer whose learning rate will be updated once per epoch
+        total_epochs (int): number of epochs this scheduler runs over
+            (for pretrained models: remaining epochs after frozen head warmup)
+        cosine_warmup (int | None): controls the scheduler mode:
+            - None: no scheduler (learning rate stays fixed)
+            - 0: cosine decay only over total_epochs
+            - > 0: linear warmup for this many epochs, then cosine decay
+        eta_min (float): target minimum learning rate at the end of cosine decay
+            (automatically capped at 10% of the optimizer's starting lr)
+
+    Returns:
+        torch.optim.lr_scheduler.LRScheduler | None: the scheduler, or None if cosine_warmup is None
+            - warmup: LinearLR raises lr from 10% to 100% of base_lr over cosine_warmup epochs
+            - cosine: CosineAnnealingLR lowers lr smoothly from base_lr down to safe_eta_min
+    """
+    if cosine_warmup is None:
+        return None
+    t_max = max(1, total_epochs - cosine_warmup)
+    # Make sure eta_min is never higher than the starting lr
+    base_lr = optimizer.param_groups[0]["lr"]
+    safe_eta_min = min(eta_min, base_lr * 0.1)
+    cosine = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=t_max, eta_min=safe_eta_min)
+    if cosine_warmup == 0:
+        return cosine
+    warmup = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=0.1, total_iters=cosine_warmup)
+    return torch.optim.lr_scheduler.SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[cosine_warmup])
+
 
 # --- Train & Eval Steps ---
 
-def train_one_epoch(model, train_loader, optimizer, criterion, device) -> float:
+def train_one_epoch(model, train_loader, optimizer, criterion, device: torch.device) -> float:
     model.train()
     total_loss = 0.0
 
@@ -259,7 +303,7 @@ def train_one_epoch(model, train_loader, optimizer, criterion, device) -> float:
     return total_loss / len(train_loader.dataset) # Divide Loss by length of dataset to remove the scaling we just did above
 
 
-def evaluate(model, val_loader, criterion, device) -> tuple[float, float, float, list, list]:
+def evaluate(model, val_loader, criterion, device: torch.device) -> tuple[float, float, float, list, list]:
     model.eval()
     total_loss = 0.0
     all_preds = []
@@ -293,7 +337,7 @@ def evaluate(model, val_loader, criterion, device) -> tuple[float, float, float,
     return val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels
 
 
-def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
+def save_plots(train_losses: list, val_losses: list, y_true, y_pred, out_dir: Path):
     # 1. Loss curve
     plt.figure()
     plt.plot(train_losses, label="Train Loss")
@@ -330,14 +374,14 @@ def save_plots(train_losses, val_losses, y_true, y_pred, out_dir: Path):
 
 # --- Main Training Loop ---
 
-def run_detector(data_dir: Path, det_box_file: Path, device, detector):
+def run_detector(data_dir: Path, det_box_file: Path, device: torch.device, detector: str) -> None:
     # Runs the YOLO detector on train/ and val/ and saves the boxes as csv (det_box_file) in each subfolder.
     # Called only ONCE in main() (not once per seed), because the boxes are the same for every seed.
     detector_model = YOLO(f"{detector}.pt")
     print("Running all images through detector. Please wait ...")
     for subdir in ["train", "val"]:
         imgs_arr, filenames = load_imgs_from_path_in_array(data_dir / subdir)
-        detected_boxes_list = detect_animals(imgs_arr, device, 1, detector_model, detector)
+        detected_boxes_list = detect_animals_batched(imgs_arr, device, maxdet=1, model=detector_model, batch_size=DETECTOR_BATCH_SIZE, conf=CONF_DETECTOR)
         sorted_boxes = crop_and_organize(detected_boxes_list)
         save_boxes(sorted_boxes, filenames, data_dir / subdir / det_box_file)
     print(f"Done, created {det_box_file}.")
@@ -376,32 +420,21 @@ def train(
     train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed, norm=dataset_norm_type)
 
     model = MODELS[model_name]()
+    is_pretrained_model = model_name in PRETRAINED_MODELS
 
     model = model.to(device) 
-    optimizer = get_optimizer(optimizer_name, model.parameters(), lr=lr, weight_decay=weight_decay)
 
-    #scheduler: changes the lr of the optimizer once per epoch (until now the lr was fixed during training)
-    #with --cosine-warmup the lr goes through two phases:
-    # 1. warmup: lr rises from 10% to 100% -> small steps at the start, while weights are random and gradients unstable
-    # 2. cosine: lr sinks smoothly to 1e-5 -> big steps first to get close to a good solution, small steps at the end to fine-tune
-    #--cosine-warmup 0 -> only cosine, no warmup | not set (None) -> no scheduler, fixed lr as before
-    if cosine_warmup != None:
-        #cosine: lowers the lr along half a cosine curve from lr to eta_min=1e-5 (minimum lr at the end)
-        #T_max = number of epochs the decrease lasts (all epochs after the warmup)
-        cosine = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=(epochs - cosine_warmup), eta_min=1e-5)
-
-        if cosine_warmup == 0:
-            #no warmup: only cosine over all epochs
-            scheduler = cosine
-        else:
-            #warmup: multiplies the lr with a factor that rises evenly from start_factor=0.1 (10% of lr)
-            #to 1.0 (full lr) over total_iters=cosine_warmup epochs
-            warmup = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=0.1, total_iters=cosine_warmup)
-            #first warmup, then cosine; milestones = epoch in which it switches from warmup to cosine
-            scheduler = torch.optim.lr_scheduler.SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[cosine_warmup])
-    else:
+    # Update the schedular (dynamic lr) depending if its a pretrained or scratch model
+    if is_pretrained_model:
+        # train only the unfrozen head at --lr; keep LR fixed (no cosine scheduler yet)
+        head_params = [p for p in model.parameters() if p.requires_grad]
+        optimizer = get_optimizer(optimizer_name, head_params, lr=lr, weight_decay=weight_decay)
         scheduler = None
+    else:
+        optimizer = get_optimizer(optimizer_name, model.parameters(), lr=lr, weight_decay=weight_decay)
+        scheduler = get_scheduler(optimizer, epochs, cosine_warmup)
 
+    # Loss
     if loss_name == "focal":
         if label_smoothing != 0.0:
             raise ValueError("Label smoothing requires --loss cross_entropy.")
@@ -416,14 +449,17 @@ def train(
         raise ValueError(f"Unknown loss: {loss_name}")
 
     # Setup MLflow run if available, otherwise use an empty context
+    run_id = None
     if use_mlflow:
         mlflow.set_experiment(experiment_name)
         # mlflow.set_system_metrics_sampling_interval(5) # Default is 10sec
         run_context = mlflow.start_run(run_name=run_name, log_system_metrics=True)
+        run_id = run_context.info.run_id
     else:
         run_context = nullcontext()
 
     with run_context:
+        print(run_id)
         if use_mlflow:
             mlflow.log_params({
                 "epochs": epochs,
@@ -435,6 +471,7 @@ def train(
                 "dataset": data_dir.name,
                 "dataset_norm_type": dataset_norm_type,
                 "detector": detector,
+                "detector_conf": CONF_DETECTOR,
                 "cpu_count": psutil.cpu_count(),
                 **loss_params,
                 "weight_decay": weight_decay,
@@ -459,9 +496,18 @@ def train(
         val_losses = []
 
         for epoch in range(epochs):
+            # Unfreeze layers of pretrained models after warmup
+            if epoch == PRETRAINED_WARMUP_EPOCHS and is_pretrained_model:
+                finetune_lr = lr * 0.1
+                print(f"Unfreezing backbone at epoch {epoch + 1} (lr={finetune_lr:.1e})...")
+                unfreeze_all(model)
+                optimizer = get_optimizer(optimizer_name, model.parameters(), lr=finetune_lr, weight_decay=weight_decay)
+                scheduler = get_scheduler(optimizer, epochs - PRETRAINED_WARMUP_EPOCHS, cosine_warmup)
+        
             train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
             val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
             
+            current_lr = optimizer.param_groups[0]["lr"]
             if scheduler is not None:
                 scheduler.step()   #update the lr once per epoch if scheduler is active
 
@@ -476,11 +522,10 @@ def train(
             )
 
             if use_mlflow:
-                mlflow.log_metrics(
-                    {"train/train_loss": train_loss, "train/val_loss": val_loss, "train/val_acc": val_acc, 
-                     "train/val_f1": val_f1, "train/val_recall": val_recall, "train/val_precision": val_precision},
-                    step=epoch,
-                )
+                mlflow_metrics = {"train/train_loss": train_loss, "train/val_loss": val_loss, "train/val_acc": val_acc, 
+                     "train/val_f1": val_f1, "train/val_recall": val_recall, "train/val_precision": val_precision,
+                     "train/lr": current_lr}
+                mlflow.log_metrics(mlflow_metrics, step=epoch)
                 mlflow.log_metrics(get_process_metrics(device), step=epoch)
 
             
@@ -517,21 +562,21 @@ def train(
             # Save best model weights (only after epochs finished to not slow down training)
             if best_model_path:
                 mlflow.log_artifact(str(best_model_path), artifact_path="checkpoints")
-                mlflow.log_params({"best_val_f1": best_val_f1, "best_val_acc": best_val_acc})
+                mlflow.log_params({"best_val_f1": f"{best_val_f1:.2f}", "best_val_acc_percent": f"{best_val_acc * 100:.2f}"})
 
-    return {"seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
+    return {"run-id": run_id, "seed": seed, "best_epoch": best_epoch, "best_val_f1": best_val_f1, "best_val_acc": best_val_acc}
 
 
 def main():
     args = parse_args()
-    use_detector = True if args.detector != DETECTOR_MODELS[0] else False
+    enable_detector = True if args.detector != DETECTOR_MODELS[0] and args.run_detector else False
     
     # Detector (runs once, before all seeds)
-    if use_detector and not args.det_box_file:
-        print("[Warning] use_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
-        use_detector = False
+    if enable_detector and not args.det_box_file:
+        print("[Warning] run_detector set but no det_box_file name set. Please set a filename. Continuing without detector.")
+        enable_detector = False
 
-    if use_detector:
+    if enable_detector:
         run_detector(args.data_dir, args.det_box_file, get_device(), args.detector)
 
     results = []
@@ -569,12 +614,22 @@ def main():
     acc_scores = [r["best_val_acc"] for r in results]
 
     print(f"\n===== Summary {args.model} ({len(results)} seeds) =====")
+    acc_median = statistics.median(acc_scores)
+    f1_median = statistics.median(f1_scores)
+    acc_range_points = max(acc_scores) - min(acc_scores)
     for r in results:
         print(f"Seed {r['seed']}: best epoch {r['best_epoch']} | Acc {r['best_val_acc'] * 100:.2f}% | Macro-F1 {r['best_val_f1']:.4f}")
-    print(f"Median Acc: {statistics.median(acc_scores) * 100:.2f}% | Median Macro-F1: {statistics.median(f1_scores):.4f}")
+        # Safe medians also in run on mlflow
+        if args.mlflow and len(results) > 1:
+            client = mlflow.tracking.MlflowClient()
+            client.log_param(r['run-id'], "Summary_Seeds_acc_median", f"{acc_median:.2f}")
+            client.log_param(r['run-id'], "Summary_Seeds_f1_median", f"{f1_median:.2f}")
+            client.log_param(r['run-id'], "Summary_Seeds_acc_range_percent_points", f"{acc_range_points * 100:.2f}")
+        
+    print(f"Median Acc: {acc_median * 100:.2f}% | Median Macro-F1: {f1_median:.4f}")
     if len(results) > 1:
         # spread between the seeds: if two models differ less than this, the difference is probably just noise
-        print(f"Range Acc: {(max(acc_scores) - min(acc_scores)) * 100:.2f} percentage points")
+        print(f"Range Acc: {acc_range_points * 100:.2f} percentage points")
 
     summary_df = pd.DataFrame(results)
     summary_df.to_csv(args.out_dir / "seed_summary.csv", index=False)

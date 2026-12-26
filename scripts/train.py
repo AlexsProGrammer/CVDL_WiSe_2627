@@ -4,7 +4,7 @@
 # Diagram:
 #   1. Init - get Device & MLFlow is setup if available
 #   2. Dataloader - Get Train & Val Loader
-#   3. Init Model - Get the Model
+#   3. Init Model - Get the Model (scratch or pretrained)
 #   4. Create Run in MLFlow - if MLFlow is active
 #   5. Train Loop:
 #   5.1. Train one Epoch - use Train Dataset 
@@ -49,13 +49,18 @@ from inference import CLASSES
 from src.utils import load_imgs_from_path_in_array
 from src.Computer_vision_YOLO import detect_animals_batched, crop_and_organize, save_boxes
 from src.dataset import get_dataloaders
-from src.models import NUM_CLASSES, get_device, to_training_labels
+from src.models import NUM_CLASSES, get_device, to_training_labels, unfreeze_all
+from src.models import (PRETRAINED_MODELS, alexnet_pretrained, resnet18_pretrained, resnet34_pretrained, 
+                        preact_resnet18_pretrained, preact_resnet34_pretrained, efficientnet_b0_pretrained, 
+                        convnext_atto_pretrained, convnext_tiny_pretrained)
 from src.models.scratch import (MLP, LeNet5, AlexNet, resnet18, resnet34, preact_resnet18, preact_resnet34,
                                 efficientnet_b0, convnext_atto, convnext_tiny)
 
 from src.Focalloss import FocalLoss
 
 load_dotenv()  # Loads MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD from .env
+
+WARMUP_EPOCHS = 5  # Frozen Head Warumup for Pretrained models
 
 DETECTOR_BATCH_SIZE = 16 # Batch size for detector, increases majorly the perormance for detecting boxes, instead of running each images alone
 CONF_DETECTOR = 0.15 # Confidence für Detector
@@ -67,7 +72,7 @@ process.cpu_percent(interval=None) # Init CPU baseline before training starts
 # so every file uses the same values.
 
 # All models that can be chosen with --model
-MODELS = {
+SCRATCH_MODELS = {
     "mlp": MLP,
     "lenet": LeNet5,
     "alexnet": AlexNet,
@@ -79,6 +84,8 @@ MODELS = {
     "convnext_atto": convnext_atto,
     "convnext_tiny": convnext_tiny,
 }
+
+MODELS = SCRATCH_MODELS + PRETRAINED_MODELS
 
 #all optimizers that can be chosen with --optimizer
 OPTIMIZERS = ["adam", "adamw", "sgd"]
@@ -376,6 +383,7 @@ def train(
     train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed, norm=dataset_norm_type)
 
     model = MODELS[model_name]()
+    is_pretrained_model = model_name in PRETRAINED_MODELS
 
     model = model.to(device) 
     optimizer = get_optimizer(optimizer_name, model.parameters(), lr=lr, weight_decay=weight_decay)
@@ -463,6 +471,11 @@ def train(
         val_losses = []
 
         for epoch in range(epochs):
+            # Unfreeze layers of pretrained models after warmup
+            if epoch == WARMUP_EPOCHS and is_pretrained_model:
+                print(f"Unfreezing backbone at epoch {epoch + 1} for fine-tuning...")
+                unfreeze_all(model)
+        
             train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
             val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
             

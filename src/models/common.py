@@ -3,7 +3,7 @@ Shared settings for all classifier models.
 
 Usage
 -----
-    from src.models.common import NUM_CLASSES, REJECT_INDEX, IMAGE_SIZE, to_official_labels, get_device
+    from src.models.common import NUM_CLASSES, REJECT_INDEX, IMAGE_SIZE, to_official_labels, get_device, unfreeze_all
 
 Label mapping
 -------------
@@ -12,6 +12,7 @@ Label mapping
 """
 
 import torch
+import torch.nn as nn
 
 NUM_CLASSES = 21                 # 20 breeds + 1 reject class
 REJECT_INDEX = NUM_CLASSES - 1   # index 20 = reject class (official label -1)
@@ -67,3 +68,9 @@ def quick_check(model, image_size=IMAGE_SIZE, batch_size=4):
         out = model(x)
     print(f"{model.__class__.__name__:10s} input {tuple(x.shape)} -> output {tuple(out.shape)}   "
           f"params {count_parameters(model):,}")
+    
+    
+def unfreeze_all(model: nn.Module) -> None:
+    """Reenables training on all weights ."""
+    for p in model.parameters():
+        p.requires_grad = True

@@ -453,7 +453,8 @@ def train(
         run_context = nullcontext()
 
     with run_context:
-        print(run_id)
+        if enable_mlflow:
+            print(f"MLFlow run_id: {run_id}")
         if use_mlflow:
             mlflow.log_params({
                 "epochs": epochs,

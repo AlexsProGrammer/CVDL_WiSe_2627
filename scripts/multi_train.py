@@ -140,8 +140,6 @@ def build_cli_args(run: dict) -> list[str]:
     cli_args = []
     if enable_mlflow:
         cli_args.append("--mlflow")
-    if enable_detector:
-        cli_args.append("--run-detector")
 
      # Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
     for key, val in run.items():
@@ -167,7 +165,7 @@ def build_cli_args(run: dict) -> list[str]:
 
 def create_slurm_job(run: dict) -> str:
     run["seeds"] = run.get("seeds", [])
-    print(f"Run in Slurm Mode. Seeds {run.get("seeds", [])} are all run after each other")
+    print(f"Run in Slurm Mode. Seeds {run.get('seeds', [])} are all run after each other")
     slurm_time = run.pop("time", None)
     
     # 1. Build ["--model", "resnet50", "--lr", "0.001", ...] dynamically
@@ -222,6 +220,7 @@ def create_detector_csv(data_dir: Path, det_box_file: Path, enable_detector: boo
 def run_multi_train(run_slurm: bool = False) -> None:
     if run_slurm and len(models_to_train) > 10:
         print("[ERROR]: Cant run more than 10 ")
+        return
     job_ids = []
 
     (PROJECT_ROOT / "runs" / "logs").mkdir(parents=True, exist_ok=True)
@@ -252,8 +251,15 @@ def run_multi_train(run_slurm: bool = False) -> None:
                 
         run["det-box-file"] = None if not use_det_box_file else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
         
-        print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get("model")} | Run-Name: {run.get("run-name")} | Epochs: {run.get("epochs")} | Batch-Size: {run.get("batch-size")} | Learning-Rate: {run.get("lr")}\n")
+        print(f"\n\nMulti Train Run {idx+1}/{len(models_to_train)}. Model: {item.get('model')} | Run-Name: {run.get('run-name')} | Epochs: {run.get('epochs')} | Batch-Size: {run.get('batch-size')} | Learning-Rate: {run.get('lr')}\n")
         run["seeds"] = item.get("seeds") if item.get("seeds") else default_seeds
+        
+        for opt_key in (
+            "dataset-norm-type", "optimizer", "weight-decay",
+            "cosine-warmup", "label-smoothing", "patience", "min-delta",
+        ):
+            if opt_key in item:
+                run[opt_key] = item[opt_key]
         
         # If the data-dir is custom set run detector again with enable_detector is set
         if item.get("data-dir") and enable_detector:

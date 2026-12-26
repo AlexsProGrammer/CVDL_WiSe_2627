@@ -20,12 +20,14 @@ export MPLCONFIGDIR="$JOB_TMP/matplotlib"
 
 # Keep pretrained weights cached in your persistent workspace so they aren't re-downloaded every job
 export TORCH_HOME="$SLURM_SUBMIT_DIR/.tmp/torch"
+export HF_HOME="$SLURM_SUBMIT_DIR/.tmp/huggingface"
+mkdir -p "$TORCH_HOME" "$HF_HOME"
 
 # Clean up your local /tmp folder automatically when the Slurm job exits
 trap 'rm -rf "$JOB_TMP"' EXIT
 
 # Activate the virtual environment inside the repo
-source .venv/bin/activate
+source .venv/bin/activate || exit 1
 
 # -u disables output buffering so tail -f updates immediately
 python -u -m scripts.train "$@"

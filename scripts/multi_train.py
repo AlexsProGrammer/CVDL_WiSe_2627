@@ -21,7 +21,7 @@ enable_detector = False # Toggle detector on of, eg for slurm. Run boxes on loca
 default_detector_model = "yolo26x" # none, yolo11n, yolo26x
 use_det_box_file = True
 default_det_box_file = Path("boxes.csv")
-version = "0" # 0 = Scratch | 5 = Pretrained Weights
+version = "5" # 0 = Scratch | 5 = Pretrained Weights
 
 enable_mlflow = True
 experiment_name = f"breed-classification-d{default_detector_model}-{default_dataset_dir.name}-v{version}"
@@ -39,50 +39,84 @@ default_seeds = [0, 1, 2]
 
 # Edit Vars and the models you want to run
 models_to_train = [
+    # SCRATCH
+    # {
+    #     "model": "mlp",
+    #     # "run-name": f"mlp_e80_b64_lr3__v0"
+    #     # "data-dir": dataset_dir,
+    #     # "out-dir": "runs/test_run",
+    #     # "lr": 1e-4,
+    #     # "epochs": 25,
+    #     # "batch-size": 64,
+    #     # "detector": "none"      # Never set detector here, only enable it globaly above with enable_detector
+    #     # "det-box-file": boxes.csv
+    #     # "loss": cross_entropy
+    #     # "seeds": [0, 1, 2]
+    #     # "time": "04:00:00"      # Custom sbatch run time, default is 4 hours set in the train_job.sh
+    # },
+    # {
+    #     "model": "lenet",
+    # },
+    # {
+    #     "model": "alexnet",
+    # },
+    # {
+    #     "model": "resnet18",
+    # },
+    # {
+    #     "model": "resnet34",
+    #     "time": "07:00:00",
+    # },
+    # {
+    #     "model": "preact_resnet18",
+    # },
+    # {
+    #     "model": "preact_resnet34",
+    #     "time": "07:00:00",
+    # },
+    # {
+    #     "model": "efficientnet_b0",
+    #     "time": "07:00:00",
+    # },
+    # {
+    #     "model": "convnext_atto",
+    #     "time": "07:00:00",
+    # },
+    # {
+    #     "model": "convnext_tiny",
+    #     "time": "27:00:00",
+    # },
+    
+    # PRETRAINED
     {
-        "model": "mlp",
-        # "run-name": f"mlp_e80_b64_lr3__v0"
-        # "data-dir": dataset_dir,
-        # "out-dir": "runs/test_run",
-        # "lr": 1e-4,
-        # "epochs": 25,
-        # "batch-size": 64,
-        # "detector": "none"      # Never set detector here, only enable it globaly above with enable_detector
-        # "det-box-file": boxes.csv
-        # "loss": cross_entropy
-        # "seeds": [0, 1, 2]
-        # "time": "04:00:00"      # Custom sbatch run time, default is 4 hours set in the train_job.sh
+        "model": "pre_alexnet",
     },
     {
-        "model": "lenet",
+        "model": "pre_resnet18",
     },
     {
-        "model": "alexnet",
-    },
-    {
-        "model": "resnet18",
-    },
-    {
-        "model": "resnet34",
+        "model": "pre_resnet34",
         "time": "07:00:00",
     },
     {
-        "model": "preact_resnet18",
+        "model": "pre_preact_resnet18",
+        "dataset-norm-type": "simple",
     },
     {
-        "model": "preact_resnet34",
+        "model": "pre_preact_resnet34",
+        "dataset-norm-type": "simple",
         "time": "07:00:00",
     },
     {
-        "model": "efficientnet_b0",
+        "model": "pre_efficientnet_b0",
         "time": "07:00:00",
     },
     {
-        "model": "convnext_atto",
+        "model": "pre_convnext_atto",
         "time": "07:00:00",
     },
     {
-        "model": "convnext_tiny",
+        "model": "pre_convnext_tiny",
         "time": "27:00:00",
     },
 ]

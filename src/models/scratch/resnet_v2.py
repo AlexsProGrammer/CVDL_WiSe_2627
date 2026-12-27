@@ -39,7 +39,7 @@ Quick check:  python -m src.models.resnet_v2
 import torch.nn as nn
 
 from src.models.common import NUM_CLASSES, IN_CHANNELS, quick_check
-from src.models.resnet import STAGE_CHANNELS, BLOCKS_RESNET18, BLOCKS_RESNET34
+from src.models.scratch.resnet import STAGE_CHANNELS, BLOCKS_RESNET18, BLOCKS_RESNET34
 
 
 class PreActBasicBlock(nn.Module):

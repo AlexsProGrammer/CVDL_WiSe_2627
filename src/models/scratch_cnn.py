@@ -1,1 +1,0 @@
-# Model from scratch (Mandatory)

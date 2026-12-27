@@ -4,13 +4,13 @@
 
 ```bash
 # 1. Normal local mode (fast debugging on dataset_mini)
-python -m scripts.train --data-dir data/output/dataset_mini_v2 --model mlp --epochs 5 --out-dir runs/mini_test
+python -m scripts.train --data-dir data/output/dataset_mini_v3 --model mlp --epochs 5 --out-dir runs/mini_test
 
 # 2. MLflow VPS mode (full run on dataset_v1; warns and falls back if .env/venv isn't ready)
-python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 20 --mlflow --run-name scratch_v0
+python -m scripts.train --data-dir data/output/dataset_v3 --model mlp --epochs 20 --mlflow --run-name scratch_v0
 
 # 3. Run with detector
-python -m scripts.train --data-dir data/output/dataset_v2 --model mlp --epochs 20 --detector yolo26x --det-box-file boxes.csv
+python -m scripts.train --data-dir data/output/dataset_v3 --model mlp --epochs 20 --run-detector --detector yolo26x --det-box-file boxes.csv
 
 # 3. Multi Train
 python -m scripts.multi_train --run-slurm
@@ -24,7 +24,9 @@ mkdir -p runs/logs
 # Install Python venv and all requirements.txt
 
 # 1. Submit your training job to the cluster
-sbatch scripts/train_job.sh --data-dir data/dataset_v2 --model mlp --epochs 20 --lr 1e-3 --mlflow --run-name scratch_v0 --detector yolo26x --det-box-file boxes.csv
+sbatch scripts/train_job.sh --data-dir data/dataset_v3 --model mlp --epochs 20 --lr 1e-3 --mlflow --run-name scratch_v0 --detector yolo26x --det-box-file boxes.csv
+
+sbatch --time 26:00:00 scripts/train_job.sh --data-dir data/dataset_v3 --model convnext_tiny --epochs 80 --lr 1e-3 --mlflow --run-name convnext_tiny_e80_b32_lr3_dyolo26x_v0_s0 --detector yolo26x --det-box-file boxes.csv --experiment-name breed-classification-dyolo26x-0.15-dataset_v3-v0
 
 # 2. Check if your job is PENDING (PD) or RUNNING (R) and which node it got
 squeue -u $USER
@@ -69,7 +71,7 @@ python -m scripts.analyser_eda --data-dir data/raw/stanford_dogs --format folder
 python -m scripts.analyser_eda --data-dir data/test_official --format csv --labels-csv data/test_official/labels.csv
 
 # 3. Full pixel audit + contact sheet generation + unified export (e.g., Oxford Pets)
-python -m scripts.analyser_eda --data-dir data/raw/oxford_iiit_pet/ --format prefix --check-images --unified_export --out-dir eda_output/oxford
+python -m scripts.analyser_eda --data-dir data/raw/oxford_iiit_pet/ --format prefix --check-images --unified-export --out-dir eda_output/oxford
 ```
 
 
@@ -80,7 +82,7 @@ python -m scripts.analyser_eda --data-dir data/raw/oxford_iiit_pet/ --format pre
 python -m scripts.build_dataset --data-dir data/unified
 
 # 2. Verify the new dataset
-python -m scripts.analyser_eda --data-dir data/output/main/images --format csv --labels-csv data/output/main/train.csv --check-images
+python -m scripts.analyser_eda --data-dir data/output/main/train --format csv --labels-csv data/output/main/train/labels.csv --check-images
 
 # 3. Print Summary of metadata.csv
 python -m scripts.analyser_metadata --metadata-csv data/output/main/metadata.csv

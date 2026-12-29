@@ -15,8 +15,18 @@ python -m scripts.train --data-dir data/output/dataset_v3 --model mlp --epochs 2
 # 4. Run with data augmentation (only the train images are changed at random, val stays the same)
 python -m scripts.train --data-dir data/output/dataset_v3 --model mlp --epochs 20 --det-box-file boxes.csv --augment
 
-# 5. Multi Train
+# 5. Two separate models: one model only for cats, one only for dogs (boxes.csv needs the column cls, see below)
+python -m scripts.train --data-dir data/output/dataset_v3 --model resnet18 --epochs 20 --det-box-file boxes.csv --species cat --out-dir runs/resnet18_cat
+python -m scripts.train --data-dir data/output/dataset_v3 --model resnet18 --epochs 20 --det-box-file boxes.csv --species dog --out-dir runs/resnet18_dog
+
+# 6. Compare the two separate models with the joint model on the same val images (run folders = --out-dir of the runs)
+python -m scripts.compare_species_split --data-dir data/output/dataset_v3 --det-box-file boxes.csv --model resnet18 --joint-run runs/resnet18 --cat-run runs/resnet18_cat --dog-run runs/resnet18_dog --seeds 0
+
+# 7. Multi Train
 python -m scripts.multi_train --run-slurm
+
+# Note for 5 and 6: the boxes csv needs the column cls (cat / dog = what the detector saw).
+# Older boxes.csv files do not have it -> create the file again once with --run-detector (see 3.)
 ```
 
 ### Train on LMU CIP (Slurm)

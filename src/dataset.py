@@ -38,6 +38,7 @@ from torch.utils.data import DataLoader
 from pathlib import Path
 
 from src.pic_preprocessing import padding_resize, crop_box, NORMALIZATION_VALUES
+from src.models.common import SPECIES_LABELS
 
 
 # --- Data augmentation (only for the train split, switched on with augment=True) ---
@@ -60,7 +61,8 @@ AUG_CONTRAST = 0.2          # contrast is multiplied by a random factor in [0.8,
 #   <split_folder>/
 #       00001.jpg, 00002.jpg, ...
 #       labels.csv          columns: filename, label   (label in {-1, 0, ..., 19})
-#       <det_box_file>.csv  optional, columns: filename, x1, y1, x2, y2 (from the YOLO detector)
+#       <det_box_file>.csv  optional, columns: filename, x1, y1, x2, y2, cls (from the YOLO detector;
+#                           cls = cat / dog, what the detector saw; missing in older files)
 
 
 class AnimalDataset(torch.utils.data.Dataset):
@@ -72,9 +74,12 @@ class AnimalDataset(torch.utils.data.Dataset):
     horizontal flip, small rotation) before the padding. This is only meant for the train split:
     get_dataloaders() can switch it on for train and never switches it on for val, so the
     validation images always stay the same and the scores stay comparable.
+    With species='cat' or species='dog' only the images for one species are kept (for the
+    "two separate models" experiment): the breeds of that species (chosen by their label) and
+    the reject images where the detector saw that species (column 'cls' in the boxes csv).
     """
 
-    def __init__(self, data_folder, det_box_file=None, norm='imagenet', augment=False):
+    def __init__(self, data_folder, det_box_file=None, norm='imagenet', augment=False, species=None):
         """
         Args:
             data_folder (str or Path): folder with the images and labels.csv
@@ -86,6 +91,11 @@ class AnimalDataset(torch.utils.data.Dataset):
             augment (bool, optional): if True, the random data augmentation is applied to every
                 image (brightness/contrast, horizontal flip, small rotation). Only use it for
                 the train split. Defaults to False.
+            species (str, optional): 'cat' or 'dog' keeps only the images for this species:
+                its breeds (cat breeds = labels 0..9, dog breeds = labels 10..19) and the
+                reject images (label -1) where the detector saw this species. Needs a
+                det_box_file with the column 'cls'. If None, all images are used.
+                Defaults to None.
         """
         self.data_folder = Path(data_folder)
         self.labels_df = pd.read_csv(self.data_folder / 'labels.csv')
@@ -121,6 +131,25 @@ class AnimalDataset(torch.utils.data.Dataset):
             #no box detected: writes NaN in x1, y1, x2, y2 (-> whole image is used later)
             #TODO: remove Images without boxes? - No not for Training, cause we want to train on -1 images as well
             self.labels_df = pd.merge(self.labels_df, boxes_df, on='filename', how='left')
+
+        # "Two separate models" experiment: keep only the images for one species ('cat' or 'dog').
+        #   - breed images: chosen by their label (we know the species of every breed)
+        #   - reject images (label -1): chosen by what the detector saw (column 'cls'), because
+        #     their label does not tell us the species
+        #   - reject images without a box are left out: at prediction time an image without a box
+        #     is answered with -1 directly and never reaches a species model
+        self.species = species
+        if self.species is not None:
+            if self.species not in SPECIES_LABELS:
+                raise ValueError(f"species must be one of {list(SPECIES_LABELS)} or None, got '{self.species}'")
+            if not self.used_detector or 'cls' not in self.labels_df.columns:
+                raise ValueError(
+                    "species needs a boxes csv with the column 'cls' (cat / dog). Create the boxes csv again "
+                    "with the detector (scripts.train with --run-detector) and pass it with det_box_file."
+                )
+            is_breed_of_species = self.labels_df['label'].isin(SPECIES_LABELS[self.species])
+            is_reject_of_species = (self.labels_df['label'] == -1) & (self.labels_df['cls'] == self.species)
+            self.labels_df = self.labels_df[is_breed_of_species | is_reject_of_species].reset_index(drop=True)
         
     def __getitem__(self, idx):
         """Load, crop, resize and convert the image at position ``idx``.
@@ -170,7 +199,7 @@ class AnimalDataset(torch.utils.data.Dataset):
         return len(self.labels_df)
 
 
-def get_dataloaders(data_folder, batch_size, det_box_file=None, seed=None, norm='imagenet', augment=False):
+def get_dataloaders(data_folder, batch_size, det_box_file=None, seed=None, norm='imagenet', augment=False, species=None):
     """Create the train and val DataLoader for training of our model.
 
     Expects the folder structure created by build_dataset.py:
@@ -193,6 +222,8 @@ def get_dataloaders(data_folder, batch_size, det_box_file=None, seed=None, norm=
             (see the AUG_ constants at the top of this file). The val images are NEVER
             augmented, so the val scores of runs with and without augmentation can be
             compared. Defaults to False.
+        species (str, optional): 'cat' or 'dog' -> train and val only contain the images for
+            this species (see AnimalDataset). If None, all images are used. Defaults to None.
 
     Returns:
         tuple: (train_loader, val_loader)
@@ -200,8 +231,8 @@ def get_dataloaders(data_folder, batch_size, det_box_file=None, seed=None, norm=
             - val_loader: fixed order
             Each batch: images (batch_size, 3, 224, 224), labels (batch_size,) in {-1, 0, ..., 19}
     """
-    train_data = AnimalDataset(Path(data_folder)/'train', det_box_file, norm=norm, augment=augment)
-    val_data = AnimalDataset(Path(data_folder)/'val', det_box_file, norm=norm, augment=False) # val is never augmented
+    train_data = AnimalDataset(Path(data_folder)/'train', det_box_file, norm=norm, augment=augment, species=species)
+    val_data = AnimalDataset(Path(data_folder)/'val', det_box_file, norm=norm, augment=False, species=species) # val is never augmented
     # own random generator for the shuffling, so the image order only depends on the seed
     # (also seeds the 6 worker threads, so loading stays reproducible with num_workers > 0)
     shuffle_generator = None

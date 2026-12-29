@@ -49,7 +49,7 @@ from inference import CLASSES
 from src.utils import load_imgs_from_path_in_array
 from src.Computer_vision_YOLO import detect_animals_batched, crop_and_organize, save_boxes
 from src.dataset import get_dataloaders
-from src.models import NUM_CLASSES, get_device, to_training_labels, unfreeze_all
+from src.models import NUM_CLASSES, SPECIES_LABELS, get_device, to_training_labels, unfreeze_all
 from src.models import (PRETRAINED_MODELS, alexnet_pretrained, resnet18_pretrained, resnet34_pretrained, 
                         preact_resnet18_pretrained, preact_resnet34_pretrained, efficientnet_b0_pretrained, 
                         convnext_atto_pretrained, convnext_tiny_pretrained)
@@ -93,6 +93,9 @@ OPTIMIZERS = ["adam", "adamw", "sgd"]
 #Normalisation settings to be chosen with --dataset-norm-type
 DATASET_NORMS = ["simple", "imagenet"]
 
+#Which images are used, to be chosen with --species: all = joint model (baseline), cat / dog = model for one species only
+SPECIES_CHOICES = ["all"] + list(SPECIES_LABELS.keys())
+
 DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 
 
@@ -108,6 +111,8 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 # --dataset-norm-type (optional): set the type how images are normalized (imagenet is needed for pretrained models)
 # --augment (optional): random data augmentation for the train images (flip, small rotation, brightness/contrast),
 #                       val images are never changed; not set = no augmentation (baseline)
+# --species (optional): all (default) = one joint model for all 21 classes; cat / dog = train a model only on the images
+#                       of this species ("two separate models" experiment, needs a boxes csv with the column cls)
 # --epochs (optional): number of training epochs
 # --batch-size (optional): batch size
 # --lr (optional): learning rate
@@ -142,6 +147,9 @@ def parse_args() -> argparse.Namespace:
     #data augmentation: only the train images are changed at random, the val images always stay the same
     parser.add_argument("--augment", action="store_true",
                         help="random data augmentation for the train split (flip, small rotation, brightness/contrast); not set = no augmentation (baseline)")
+    #two separate models experiment: train only on the images for one species (see AnimalDataset in src/dataset.py)
+    parser.add_argument("--species", type=str, default="all", choices=SPECIES_CHOICES,
+                        help="all = one joint model for all classes (baseline); cat / dog = model only for this species (needs a boxes csv with the column cls)")
     
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -409,7 +417,8 @@ def train(
         patience: int = None,
         min_delta: float = 0.0,
         loss_name: str = "focal",
-        augment: bool = False
+        augment: bool = False,
+        species: str = "all"
     ) -> dict:
     # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
     set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
@@ -419,7 +428,10 @@ def train(
     out_dir.mkdir(parents=True, exist_ok=True)
     use_mlflow = check_mlflow(enable_mlflow)
     
-    train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed, norm=dataset_norm_type, augment=augment)
+    # --species all -> None = no filter (all images); cat / dog -> only the images for this species
+    species_filter = None if species == "all" else species
+    train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed, norm=dataset_norm_type, augment=augment, species=species_filter)
+    print(f"Species: {species} | Train images: {len(train_loader.dataset)} | Val images: {len(val_loader.dataset)}")
 
     model = MODELS[model_name]()
     is_pretrained_model = model_name in PRETRAINED_MODELS
@@ -474,6 +486,7 @@ def train(
                 "dataset": data_dir.name,
                 "dataset_norm_type": dataset_norm_type,
                 "augment": augment,
+                "species": species,
                 "detector": detector,
                 "detector_conf": CONF_DETECTOR,
                 "cpu_count": psutil.cpu_count(),
@@ -613,7 +626,8 @@ def main():
             patience=args.patience,
             min_delta=args.min_delta,
             loss_name=args.loss,
-            augment=args.augment
+            augment=args.augment,
+            species=args.species
         )
         results.append(result)
 

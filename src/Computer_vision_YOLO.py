@@ -4,6 +4,9 @@ import csv
 CONF_DETECTOR = 0.15
 IOU_DETECTOR = 0.3
 CLASSES_DETECTOR = [15, 16]
+# names of the two COCO classes above (15 = cat, 16 = dog); written into the boxes csv (column "cls"),
+# so later steps know if the detector saw a cat or a dog
+CLASS_NAMES_DETECTOR = {15: "cat", 16: "dog"}
 SAVE_DETECTOR = False
 VERBOSE_DETECTOR = False
 
@@ -61,13 +64,14 @@ def crop_and_organize_on_img(results):
 def save_boxes(sorted_boxesall, filenames, csv_path):
      with open(csv_path, "w", newline="") as file:
             writer = csv.writer(file)
-            writer.writerow(["filename", "x1", "y1", "x2", "y2"])
+            writer.writerow(["filename", "x1", "y1", "x2", "y2", "cls"])
             for i in range(len(sorted_boxesall)):      
                 if len(sorted_boxesall[i]) == 0:
-                    writer.writerow([filenames[i], "", "", "", ""])
+                    writer.writerow([filenames[i], "", "", "", "", ""])
                     continue
                 for j in range(len(sorted_boxesall[i])):
                     x1, y1, x2, y2 = sorted_boxesall[i][j].xyxy[0].int().tolist()
-                    writer.writerow([filenames[i], x1, y1, x2, y2])
+                    cls_name = CLASS_NAMES_DETECTOR[int(sorted_boxesall[i][j].cls[0])] # 15 -> "cat", 16 -> "dog"
+                    writer.writerow([filenames[i], x1, y1, x2, y2, cls_name])
 
     

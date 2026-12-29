@@ -19,6 +19,15 @@ REJECT_INDEX = NUM_CLASSES - 1   # index 20 = reject class (official label -1)
 IN_CHANNELS = 3                  # RGB images
 IMAGE_SIZE = 224                 # input size used by AlexNet and ResNet in their papers (has to match the data pipeline)
 
+# Species of the official classes (same order as CLASSES in inference.py):
+#   index  0..9  = the 10 cat breeds (Abyssinian ... Siamese)
+#   index 10..19 = the 10 dog breeds (Beagle ... Rottweiler)
+# Used for the "two separate models" experiment: one model only for cats, one only for dogs.
+SPECIES_LABELS = {
+    "cat": list(range(0, 10)),
+    "dog": list(range(10, 20)),
+}
+
 
 def get_device():
     """
@@ -51,6 +60,20 @@ def to_official_labels(logits):
     pred = logits.argmax(dim=1)
     pred[pred == REJECT_INDEX] = -1
     return pred
+
+
+def to_official_labels_for_species(logits, species):
+    """model output [B, 21] of a species model ('cat' or 'dog') -> official labels (-1, 0..19)
+
+    A species model was only trained on the breeds of its own species (+ the reject class),
+    so only these outputs are allowed to win: the outputs of the other species are set to
+    -infinity first, then the normal argmax is taken.
+    """
+    masked_logits = logits.clone()
+    for other_species, other_labels in SPECIES_LABELS.items():
+        if other_species != species:
+            masked_logits[:, other_labels] = float("-inf")
+    return to_official_labels(masked_logits)
 
 
 def count_parameters(model):

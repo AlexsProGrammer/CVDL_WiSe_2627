@@ -37,6 +37,11 @@ default_loss = "cross_entropy" # cross_entropy, focal
 # False = baseline without augmentation. Can be overwritten per model with "augment": True / False
 default_augment = False
 
+# Which images a model is trained on: "all" = one joint model for all 21 classes (baseline),
+# "cat" / "dog" = model only for this species ("two separate models" experiment, needs the column cls in the boxes csv).
+# Can be overwritten per model with "species": "cat" / "dog"
+default_species = "all"
+
 # Every model is trained once per seed; models are compared by the median (see scripts/README.md -> Seeds).
 # Everyone uses the same seeds so the comparison is fair. Can be overwritten per model with "seeds": [...]
 default_seeds = [0, 1, 2]
@@ -56,6 +61,7 @@ models_to_train = [
     #     # "det-box-file": boxes.csv
     #     # "loss": cross_entropy
     #     # "augment": True        # data augmentation on for this model (run name gets "_aug" at the end)
+    #     # "species": "cat"       # train only on the cat images (run name gets "_cat" at the end), same for "dog"
     #     # "seeds": [0, 1, 2]
     #     # "time": "04:00:00"      # Custom sbatch run time, default is 4 hours set in the train_job.sh
     # },
@@ -137,10 +143,12 @@ def parse_args() -> argparse.Namespace:
 
 # --- Helpers ---
 
-def create_run_name(model_name: str, augment: bool = False) -> str:
+def create_run_name(model_name: str, augment: bool = False, species: str = "all") -> str:
     run_name = f"{model_name}_e{default_epochs}_b{default_batch_size}_lr{run_name_lr_str}_d{default_detector_model}_v{version}"
     if augment:
         run_name += "_aug" # runs with and without augmentation need different names and output folders
+    if species != "all":
+        run_name += f"_{species}" # the cat model and the dog model need different names and output folders
     return run_name
 
 
@@ -245,7 +253,9 @@ def run_multi_train(run_slurm: bool = False) -> None:
         run["model"] = item.get("model")
         # data augmentation on/off: per model ("augment" in the item) or the default from the top
         augment = item.get("augment", default_augment)
-        run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"), augment)
+        # which images are used: per model ("species" in the item) or the default from the top
+        species = item.get("species", default_species)
+        run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"), augment, species)
         run["experiment-name"] = experiment_name
         run["detector"] = default_detector_model
         run["time"] = item.get("time") if item.get("time") else None
@@ -259,6 +269,8 @@ def run_multi_train(run_slurm: bool = False) -> None:
         
         run["loss"] = item.get("loss") if item.get("loss") else default_loss
         run["augment"] = augment # True -> build_cli_args adds the flag --augment, False -> nothing is added
+        if species != "all":
+            run["species"] = species # adds --species cat / --species dog; "all" is already the default of train.py
                 
         run["det-box-file"] = None if not use_det_box_file else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
         

@@ -6,6 +6,7 @@ runs/
 mlruns/
 eda_output/
 runs/*
+.tmp/
 *.pth
 *.pt
 *.onnx

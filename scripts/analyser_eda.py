@@ -26,6 +26,7 @@ CLASS_TO_ID = {name: idx for idx, name in enumerate(CLASSES)}
 
 # Alternative / dataset-specific spellings mapped to canonical CLASSES names
 CLASS_ALIASES = {
+    "mumbai": "Bombay",
     "Sphinx": "Sphynx",
     "Canadian_Hairless": "Sphynx",
     "British_Short_Hair": "British_Shorthair",

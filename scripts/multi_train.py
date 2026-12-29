@@ -33,6 +33,10 @@ run_name_lr_str = "3"
 
 default_loss = "cross_entropy" # cross_entropy, focal
 
+# Data augmentation for the train images (see the AUG_ constants in src/dataset.py).
+# False = baseline without augmentation. Can be overwritten per model with "augment": True / False
+default_augment = False
+
 # Every model is trained once per seed; models are compared by the median (see scripts/README.md -> Seeds).
 # Everyone uses the same seeds so the comparison is fair. Can be overwritten per model with "seeds": [...]
 default_seeds = [0, 1, 2]
@@ -51,6 +55,7 @@ models_to_train = [
     #     # "detector": "none"      # Never set detector here, only enable it globaly above with enable_detector
     #     # "det-box-file": boxes.csv
     #     # "loss": cross_entropy
+    #     # "augment": True        # data augmentation on for this model (run name gets "_aug" at the end)
     #     # "seeds": [0, 1, 2]
     #     # "time": "04:00:00"      # Custom sbatch run time, default is 4 hours set in the train_job.sh
     # },
@@ -132,8 +137,11 @@ def parse_args() -> argparse.Namespace:
 
 # --- Helpers ---
 
-def create_run_name(model_name: str) -> str:
-    return f"{model_name}_e{default_epochs}_b{default_batch_size}_lr{run_name_lr_str}_d{default_detector_model}_v{version}"
+def create_run_name(model_name: str, augment: bool = False) -> str:
+    run_name = f"{model_name}_e{default_epochs}_b{default_batch_size}_lr{run_name_lr_str}_d{default_detector_model}_v{version}"
+    if augment:
+        run_name += "_aug" # runs with and without augmentation need different names and output folders
+    return run_name
 
 
 def build_cli_args(run: dict) -> list[str]:
@@ -235,7 +243,9 @@ def run_multi_train(run_slurm: bool = False) -> None:
             print(f"In item {idx} model key is missing")
             continue
         run["model"] = item.get("model")
-        run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"))
+        # data augmentation on/off: per model ("augment" in the item) or the default from the top
+        augment = item.get("augment", default_augment)
+        run["run-name"] = item.get("run-name") if item.get("run-name") else create_run_name(item.get("model"), augment)
         run["experiment-name"] = experiment_name
         run["detector"] = default_detector_model
         run["time"] = item.get("time") if item.get("time") else None
@@ -248,6 +258,7 @@ def run_multi_train(run_slurm: bool = False) -> None:
         run["lr"] = item.get("lr") if item.get("lr") else default_lr
         
         run["loss"] = item.get("loss") if item.get("loss") else default_loss
+        run["augment"] = augment # True -> build_cli_args adds the flag --augment, False -> nothing is added
                 
         run["det-box-file"] = None if not use_det_box_file else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
         

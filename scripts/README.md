@@ -12,7 +12,10 @@ python -m scripts.train --data-dir data/output/dataset_v3 --model mlp --epochs 2
 # 3. Run with detector
 python -m scripts.train --data-dir data/output/dataset_v3 --model mlp --epochs 20 --run-detector --detector yolo26x --det-box-file boxes.csv
 
-# 3. Multi Train
+# 4. Run with data augmentation (only the train images are changed at random, val stays the same)
+python -m scripts.train --data-dir data/output/dataset_v3 --model mlp --epochs 20 --det-box-file boxes.csv --augment
+
+# 5. Multi Train
 python -m scripts.multi_train --run-slurm
 ```
 

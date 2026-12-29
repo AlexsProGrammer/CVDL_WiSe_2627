@@ -106,6 +106,8 @@ DETECTOR_MODELS = ["none", "yolo11n", "yolo26x"]
 # --detector (optional): set the model for detector, creates det-box-file in train and val subfolder (REQUIRES: --det-box-file file name)
 # --det-box-file (optional): csv filename for detector boxes inside train/ and val/ (no flag = whole images)
 # --dataset-norm-type (optional): set the type how images are normalized (imagenet is needed for pretrained models)
+# --augment (optional): random data augmentation for the train images (flip, small rotation, brightness/contrast),
+#                       val images are never changed; not set = no augmentation (baseline)
 # --epochs (optional): number of training epochs
 # --batch-size (optional): batch size
 # --lr (optional): learning rate
@@ -137,6 +139,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--det-box-file", type=Path, default=None, help="e.g. boxes.csv, same name in train/ and val/")
     
     parser.add_argument("--dataset-norm-type", type=str, default="imagenet", choices=DATASET_NORMS)
+    #data augmentation: only the train images are changed at random, the val images always stay the same
+    parser.add_argument("--augment", action="store_true",
+                        help="random data augmentation for the train split (flip, small rotation, brightness/contrast); not set = no augmentation (baseline)")
     
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -403,7 +408,8 @@ def train(
         label_smoothing: float = 0.0,
         patience: int = None,
         min_delta: float = 0.0,
-        loss_name: str = "focal"
+        loss_name: str = "focal",
+        augment: bool = False
     ) -> dict:
     # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
     set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed
@@ -413,7 +419,7 @@ def train(
     out_dir.mkdir(parents=True, exist_ok=True)
     use_mlflow = check_mlflow(enable_mlflow)
     
-    train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed, norm=dataset_norm_type)
+    train_loader, val_loader = get_dataloaders(data_dir, batch_size, det_box_file, seed=seed, norm=dataset_norm_type, augment=augment)
 
     model = MODELS[model_name]()
     is_pretrained_model = model_name in PRETRAINED_MODELS
@@ -467,6 +473,7 @@ def train(
                 "seed": seed,
                 "dataset": data_dir.name,
                 "dataset_norm_type": dataset_norm_type,
+                "augment": augment,
                 "detector": detector,
                 "detector_conf": CONF_DETECTOR,
                 "cpu_count": psutil.cpu_count(),
@@ -605,7 +612,8 @@ def main():
             label_smoothing=args.label_smoothing,
             patience=args.patience,
             min_delta=args.min_delta,
-            loss_name=args.loss
+            loss_name=args.loss,
+            augment=args.augment
         )
         results.append(result)
 

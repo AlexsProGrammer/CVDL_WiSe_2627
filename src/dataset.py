@@ -17,6 +17,8 @@ What AnimalDataset does:
         1. open the image as RGB (always 3 colour channels, also for greyscale/RGBA images)
         2. crop it to the detector box + CROP_MARGIN (crop_box in pic_preprocessing.py);
            the whole image is used if no det_box_file was given or no box was found
+        2b. only if augment=True (train split): random brightness/contrast change, random
+           horizontal flip and random small rotation (see the AUG_ constants below)
         3. resize the longer side to CROP_SIZE (224) with BICUBIC resampling (anti-aliasing)
            and pad the shorter side to a square with the mean colour of the chosen
            normalisation (padding_resize in pic_preprocessing.py)
@@ -38,6 +40,22 @@ from pathlib import Path
 from src.pic_preprocessing import padding_resize, crop_box, NORMALIZATION_VALUES
 
 
+# --- Data augmentation (only for the train split, switched on with augment=True) ---
+# Augmentation = every train image is changed a little bit at random each time it is loaded,
+# so the model never sees exactly the same image twice and cannot simply memorise the train set.
+# The values below are common starting values (they cannot be derived from our data),
+# so they are named here at the top: change them in this one place to test other settings.
+AUG_FLIP_PROB = 0.5         # probability of mirroring an image left-right;
+                            # a mirrored cat/dog is still the same breed
+AUG_ROTATION_DEGREES = 15   # the image is tilted by a random angle in [-15, +15] degrees, like a photo
+                            # taken with a slightly tilted phone; bigger angles would create animals
+                            # lying on their side, which do not appear in the val and test images
+AUG_BRIGHTNESS = 0.2        # brightness is multiplied by a random factor in [0.8, 1.2] (darker / brighter light)
+AUG_CONTRAST = 0.2          # contrast is multiplied by a random factor in [0.8, 1.2] (different cameras)
+# Saturation and hue are NOT changed on purpose: the fur colour is a breed feature
+# (e.g. black Bombay, white Samoyed), so changing colours could turn one breed into another.
+
+
 # Expected structure of ONE split folder (train/ or val/), as written by scripts/build_dataset.py:
 #   <split_folder>/
 #       00001.jpg, 00002.jpg, ...
@@ -50,12 +68,13 @@ class AnimalDataset(torch.utils.data.Dataset):
 
     Every image gets the same fixed preprocessing (crop to detector box -> padding_resize
     -> ToTensor -> Normalize), for train and val alike.
-    #TODO Augmentation (random changes like flipping) is not implemented yet. If it is added, 
-    # only the train dataset should use it, so AnimalDataset then needs an option to 
-    # turn it on for train and off for val.
+    With augment=True the cropped image is additionally changed at random (brightness/contrast,
+    horizontal flip, small rotation) before the padding. This is only meant for the train split:
+    get_dataloaders() can switch it on for train and never switches it on for val, so the
+    validation images always stay the same and the scores stay comparable.
     """
 
-    def __init__(self, data_folder, det_box_file=None, norm='imagenet'):
+    def __init__(self, data_folder, det_box_file=None, norm='imagenet', augment=False):
         """
         Args:
             data_folder (str or Path): folder with the images and labels.csv
@@ -64,11 +83,34 @@ class AnimalDataset(torch.utils.data.Dataset):
                 Empty box (detector did not detect cat/dog) -> whole image is taken.
             norm (str, optional): normalisation, 'simple' or 'imagenet' (see NORMALIZATION_VALUES).
                 Defaults to 'imagenet'.
+            augment (bool, optional): if True, the random data augmentation is applied to every
+                image (brightness/contrast, horizontal flip, small rotation). Only use it for
+                the train split. Defaults to False.
         """
         self.data_folder = Path(data_folder)
         self.labels_df = pd.read_csv(self.data_folder / 'labels.csv')
         self.used_detector = det_box_file is not None #TRUE if Detector was used and coordinates are there
         self.mean, self.std, self.padding_colour = NORMALIZATION_VALUES[norm]
+
+        # Data augmentation: the random transforms are built once here and applied in __getitem__.
+        # The order matters:
+        #   1. ColorJitter first, so only real image pixels get brighter/darker
+        #   2. RandomHorizontalFlip
+        #   3. RandomRotation last: the empty corners that appear after rotating are filled with the
+        #      padding colour, so they look exactly like the padding that is added afterwards
+        #      (after the normalisation both are ~0 = neutral for the model)
+        self.augment = augment
+        self.augmentation = None
+        if self.augment:
+            self.augmentation = transforms.Compose([
+                transforms.ColorJitter(brightness=AUG_BRIGHTNESS, contrast=AUG_CONTRAST),
+                transforms.RandomHorizontalFlip(p=AUG_FLIP_PROB),
+                transforms.RandomRotation(
+                    degrees=AUG_ROTATION_DEGREES,
+                    interpolation=transforms.InterpolationMode.BILINEAR, # smooth edges instead of pixel steps
+                    fill=self.padding_colour,
+                ),
+            ])
 
 
         #if detector was used on the pictures: add box coordinates to the table
@@ -107,6 +149,11 @@ class AnimalDataset(torch.utils.data.Dataset):
         else: 
             crop_img = crop_box(img, (row['x1'] , row['y1'], row['x2'], row['y2']))
 
+        #data augmentation (only if augment=True): random changes on the cropped image,
+        #BEFORE the padding, so the padding itself stays the clean padding colour
+        if self.augment:
+            crop_img = self.augmentation(crop_img)
+
         #resize to 224x224, padding colour depending on normalization values
         resized_img = padding_resize(crop_img, padding_colour=self.padding_colour)
 
@@ -123,7 +170,7 @@ class AnimalDataset(torch.utils.data.Dataset):
         return len(self.labels_df)
 
 
-def get_dataloaders(data_folder, batch_size, det_box_file=None, seed=None, norm='imagenet'):
+def get_dataloaders(data_folder, batch_size, det_box_file=None, seed=None, norm='imagenet', augment=False):
     """Create the train and val DataLoader for training of our model.
 
     Expects the folder structure created by build_dataset.py:
@@ -142,6 +189,10 @@ def get_dataloaders(data_folder, batch_size, det_box_file=None, seed=None, norm=
             If None, the order is random every time.
         norm (str, optional): normalisation for train and val, 'simple' or 'imagenet'.
             Defaults to 'imagenet'.
+        augment (bool, optional): if True, the train images get the random data augmentation
+            (see the AUG_ constants at the top of this file). The val images are NEVER
+            augmented, so the val scores of runs with and without augmentation can be
+            compared. Defaults to False.
 
     Returns:
         tuple: (train_loader, val_loader)
@@ -149,8 +200,8 @@ def get_dataloaders(data_folder, batch_size, det_box_file=None, seed=None, norm=
             - val_loader: fixed order
             Each batch: images (batch_size, 3, 224, 224), labels (batch_size,) in {-1, 0, ..., 19}
     """
-    train_data = AnimalDataset(Path(data_folder)/'train', det_box_file, norm=norm)
-    val_data = AnimalDataset(Path(data_folder)/'val', det_box_file, norm=norm)
+    train_data = AnimalDataset(Path(data_folder)/'train', det_box_file, norm=norm, augment=augment)
+    val_data = AnimalDataset(Path(data_folder)/'val', det_box_file, norm=norm, augment=False) # val is never augmented
     # own random generator for the shuffling, so the image order only depends on the seed
     # (also seeds the 6 worker threads, so loading stays reproducible with num_workers > 0)
     shuffle_generator = None

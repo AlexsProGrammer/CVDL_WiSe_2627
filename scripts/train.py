@@ -164,7 +164,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mlflow", action="store_true", help="Enable MLflow tracking")
     parser.add_argument("--experiment-name", type=str, default="breed-classification")
     parser.add_argument("--run-name", type=str, default="baseline_run")
-    parser.add_argument("--Focalloss", action="store_true", help="Enable Focal Loss")
 
     return parser.parse_args()
 
@@ -403,7 +402,7 @@ def train(
         label_smoothing: float = 0.0,
         patience: int = None,
         min_delta: float = 0.0,
-        loss_name: str = "focal"
+        loss_name: str = "cross_entropy"
     ) -> dict:
     # Trains one model with one seed. Returns the scores of the best epoch (best val F1).
     set_seed(seed) # has to be called BEFORE the model is created, so the weight init uses the seed

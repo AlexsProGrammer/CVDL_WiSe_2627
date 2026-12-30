@@ -54,38 +54,16 @@ models_to_train = [
     #     # "seeds": [0, 1, 2]
     #     # "time": "04:00:00"      # Custom sbatch run time, default is 4 hours set in the train_job.sh
     # },
-    # {
-    #     "model": "lenet",
-    # },
-    # {
-    #     "model": "alexnet",
-    # },
-    # {
-    #     "model": "resnet18",
-    # },
-    # {
-    #     "model": "resnet34",
-    #     "time": "07:00:00",
-    # },
-    # {
-    #     "model": "preact_resnet18",
-    # },
-    # {
-    #     "model": "preact_resnet34",
-    #     "time": "07:00:00",
-    # },
-    # {
-    #     "model": "efficientnet_b0",
-    #     "time": "07:00:00",
-    # },
-    # {
-    #     "model": "convnext_atto",
-    #     "time": "07:00:00",
-    # },
-    # {
-    #     "model": "convnext_tiny",
-    #     "time": "27:00:00",
-    # },
+    {
+        "model": "alexnet",
+    },
+    {
+        "model": "resnet18",
+    },
+    {
+        "model": "efficientnet_b0",
+        "time": "07:00:00",
+    },
     
     # PRETRAINED
     {
@@ -95,29 +73,8 @@ models_to_train = [
         "model": "pre_resnet18",
     },
     {
-        "model": "pre_resnet34",
-        "time": "07:00:00",
-    },
-    {
-        "model": "pre_preact_resnet18",
-        "dataset-norm-type": "simple",
-    },
-    {
-        "model": "pre_preact_resnet34",
-        "dataset-norm-type": "simple",
-        "time": "07:00:00",
-    },
-    {
         "model": "pre_efficientnet_b0",
         "time": "07:00:00",
-    },
-    {
-        "model": "pre_convnext_atto",
-        "time": "07:00:00",
-    },
-    {
-        "model": "pre_convnext_tiny",
-        "time": "27:00:00",
     },
 ]
 

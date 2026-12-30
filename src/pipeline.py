@@ -4,7 +4,7 @@ from PIL import Image
 
 
 
-def pipeline_forward(self, image: Image.Image) -> int:
+def pipeline_forward(image: Image.Image) -> int:
     
     # Porcess Image with Detector
     

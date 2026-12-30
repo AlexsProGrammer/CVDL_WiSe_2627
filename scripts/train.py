@@ -282,8 +282,13 @@ def get_scheduler(optimizer, total_epochs: int, cosine_warmup: int | None, eta_m
 
 # --- Train & Eval Steps ---
 
-def train_one_epoch(model, train_loader, optimizer, criterion, device: torch.device) -> float:
+def train_one_epoch(model, train_loader, optimizer, criterion, device: torch.device, frozen_backbone: bool = False) -> float:
     model.train()
+    if frozen_backbone:
+        # Keep BatchNorm layers in frozen backbones in eval mode so pretrained running_mean/running_var aren't overwritten
+        for module in model.modules():
+            if isinstance(module, nn.modules.batchnorm._BatchNorm) and not any(p.requires_grad for p in module.parameters()):
+                module.eval()
     total_loss = 0.0
 
     for images, labels in tqdm(train_loader, desc="Train", leave=False): # leave=False removes the progress bar (optional)
@@ -502,7 +507,8 @@ def train(
                 optimizer = get_optimizer(optimizer_name, model.parameters(), lr=finetune_lr, weight_decay=weight_decay)
                 scheduler = get_scheduler(optimizer, epochs - PRETRAINED_WARMUP_EPOCHS, cosine_warmup)
         
-            train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device)
+            frozen_backbone = is_pretrained_model and epoch < PRETRAINED_WARMUP_EPOCHS
+            train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device, frozen_backbone=frozen_backbone)
             val_loss, val_acc, val_f1, val_recall, val_precision, all_preds, all_labels = evaluate(model, val_loader, criterion, device)
             
             current_lr = optimizer.param_groups[0]["lr"]

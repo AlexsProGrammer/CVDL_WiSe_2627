@@ -21,10 +21,10 @@ enable_detector = False # Toggle detector on of, eg for slurm. Run boxes on loca
 default_detector_model = "yolo26x" # none, yolo11n, yolo26x
 use_det_box_file = True
 default_det_box_file = Path("boxes.csv")
-version = "5" # 0 = Scratch | 5 = Pretrained Weights
+version = "50" # 0 = Scratch | 5 = Pretrained Weights
 
 enable_mlflow = True
-experiment_name = f"breed-classification-d{default_detector_model}-{default_dataset_dir.name}-v{version}"
+experiment_name = f"new-breed-classification-d{default_detector_model}-{default_dataset_dir.name}-v{version}"
 
 default_epochs = 80
 default_batch_size = 32

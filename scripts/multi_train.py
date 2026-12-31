@@ -30,6 +30,7 @@ default_epochs = 80
 default_batch_size = 32
 default_lr = 1e-3
 run_name_lr_str = "3"
+default_optimizer = "adamw" # "adam", "adamw", "sgd"
 
 default_loss = "cross_entropy" # cross_entropy, focal
 
@@ -205,6 +206,7 @@ def run_multi_train(run_slurm: bool = False) -> None:
         run["lr"] = item.get("lr") if item.get("lr") else default_lr
         
         run["loss"] = item.get("loss") if item.get("loss") else default_loss
+        run["optimizer"] = item.get("optimizer") if item.get("optimizer") else default_optimizer
                 
         run["det-box-file"] = None if not use_det_box_file else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
         

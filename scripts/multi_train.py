@@ -31,6 +31,9 @@ default_batch_size = 32
 default_lr = 1e-3
 run_name_lr_str = "3"
 default_optimizer = "adamw" # "adam", "adamw", "sgd"
+default_cosine_warmup = None # None, 0, 1, 2, 3, ...
+default_weight_decay = 0 # 0, 0.01-0.05
+default_label_smoothing = 0 # 0, 0.1
 
 default_loss = "cross_entropy" # cross_entropy, focal
 
@@ -207,6 +210,9 @@ def run_multi_train(run_slurm: bool = False) -> None:
         
         run["loss"] = item.get("loss") if item.get("loss") else default_loss
         run["optimizer"] = item.get("optimizer") if item.get("optimizer") else default_optimizer
+        run["cosine-warmup"] = item.get("cosine-warmup") if item.get("cosine-warmup") else default_cosine_warmup
+        run["weight-decay"] = item.get("weight-decay") if item.get("weight-decay") else default_weight_decay
+        run["label-smoothing"] = item.get("label-smoothing") if item.get("label-smoothing") else default_label_smoothing
                 
         run["det-box-file"] = None if not use_det_box_file else (item.get("det-box-file") if item.get("det-box-file") else default_det_box_file)
         
